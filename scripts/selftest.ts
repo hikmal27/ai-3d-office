@@ -165,6 +165,23 @@ import {
 import { parseSoulMarker, soulFor } from '../src/lib/hermes/soul'
 import { listServedAgents, setServedAgentsConfigPath, upsertServedAgent, removeServedAgent } from '../src/lib/hermes/a2a-served'
 import * as THREE from 'three'
+import {
+  AGENT_STATUSES,
+  AGENT_STATUS_FROM_HERMES,
+  TASK_STATUSES,
+  TASK_STATUS_FROM_HERMES,
+  TASK_TRANSITIONS,
+  TERMINAL_TASK_STATUSES,
+  canTransitionTask,
+  isAgentStatus,
+  isTaskStatus,
+  type AgentStatus as AgentStatusV1,
+  type ApiAgent,
+  type ApiAvatar,
+  type ApiTask,
+  type TaskStatus as ContractTaskStatus,
+} from '../src/types/contracts'
+import { toAvatarPositions, toAvatarStates, toOfficeAgents, toOfficeTasks } from '../src/lib/backend/adapt'
 
 let failures = 0
 let checks = 0
@@ -186,9 +203,9 @@ console.log('\nhermes-virtual-office — invariant self-test\n')
 /* ---------------------------------------------------------------- geometry -- */
 console.log('geometry')
 
-// Every Hermes status must map into the 3D board's four rendered columns.
+// Every contract task status (ADR-004) must map into the 3D board's four rendered columns.
 {
-  const statuses = ['todo', 'triage', 'ready', 'scheduled', 'running', 'review', 'done', 'blocked', 'archived', 'future_status']
+  const statuses = [...TASK_STATUSES, 'future_status']
   const invalid = statuses.filter((status) => columnOf(status) < 0 || columnOf(status) >= BOARD_COLUMNS.length)
   check('all task states fit a rendered 3D kanban column', invalid.length === 0, invalid.join(', '))
 }
@@ -4765,21 +4782,28 @@ void (async () => {
   // ───────────────────────────────────────────────────────────────────────────
   {
     const problems: string[] = []
-    const base = { inMeeting: false, status: 'idle' as const, hasDesk: true, isDummy: false, chatLive: false, cronLive: false }
+    const base = { inMeeting: false, status: 'IDLE' as AgentStatusV1, hasDesk: true, isDummy: false, chatLive: false, cronLive: false }
     const want = (label: string, got: string, exp: string) => {
       if (got !== exp) problems.push(`${label}: ${got}, harus ${exp}`)
     }
     want('bebas', dutyOf(base), 'idle')
-    want('kanban working', dutyOf({ ...base, status: 'working' }), 'desk')
-    want('kanban blocked', dutyOf({ ...base, status: 'blocked' }), 'desk')
-    want('kanban review', dutyOf({ ...base, status: 'review' }), 'review')
+    want('kanban working', dutyOf({ ...base, status: 'WORKING' }), 'desk')
+    want('kanban blocked', dutyOf({ ...base, status: 'BLOCKED' }), 'desk')
+    want('kanban review', dutyOf({ ...base, status: 'REVIEWING' }), 'review')
     want('chat hidup', dutyOf({ ...base, chatLive: true }), 'desk')
-    want('chat hidup saat review', dutyOf({ ...base, status: 'review', chatLive: true }), 'desk')
+    want('chat hidup saat review', dutyOf({ ...base, status: 'REVIEWING', chatLive: true }), 'desk')
     want('cron (kebijakan) saat bebas', dutyOf({ ...base, cronLive: true }), 'desk')
-    want('cron saat review', dutyOf({ ...base, status: 'review', cronLive: true }), 'review')
-    want('rapat mengalahkan kerja', dutyOf({ ...base, status: 'working', chatLive: true, inMeeting: true }), 'meeting')
-    want('dummy tidak bekerja', dutyOf({ ...base, isDummy: true, status: 'working', chatLive: true, cronLive: true }), 'idle')
-    want('tanpa meja tidak ke meja', dutyOf({ ...base, hasDesk: false, status: 'working' }), 'idle')
+    want('cron saat review', dutyOf({ ...base, status: 'REVIEWING', cronLive: true }), 'review')
+    want('rapat mengalahkan kerja', dutyOf({ ...base, status: 'WORKING', chatLive: true, inMeeting: true }), 'meeting')
+    want('dummy tidak bekerja', dutyOf({ ...base, isDummy: true, status: 'WORKING', chatLive: true, cronLive: true }), 'idle')
+    want('tanpa meja tidak ke meja', dutyOf({ ...base, hasDesk: false, status: 'WORKING' }), 'idle')
+    // Status kontrak ADR-003 yang tidak ada di Hermes.
+    want('THINKING duduk di meja', dutyOf({ ...base, status: 'THINKING' }), 'desk')
+    want('ERROR duduk di meja (indikator, bukan berkeliaran)', dutyOf({ ...base, status: 'ERROR' }), 'desk')
+    want('COMPLETED kembali bebas', dutyOf({ ...base, status: 'COMPLETED' }), 'idle')
+    want('MEETING + rapat hidup = rapat', dutyOf({ ...base, status: 'MEETING', inMeeting: true }), 'meeting')
+    want('MEETING tanpa rapat hidup = meja (belum ada kursi)', dutyOf({ ...base, status: 'MEETING' }), 'desk')
+    want('COMMUNICATING tanpa peer tidak jadi a2a', dutyOf({ ...base, status: 'COMMUNICATING' }), 'idle')
 
     // sumber: chat diatribusikan per agent; cron TIDAK
     const now = Date.parse('2026-10-08T06:00:00Z')
@@ -5001,9 +5025,9 @@ void (async () => {
     if (resolveA2aPeer(null, roster) !== null) problems.push('peer null lolos')
 
     // 5. dutyOf: a2a di bawah rapat, di atas kerja-di-meja; dummy/tanpa-meja kebal.
-    const base = { inMeeting: false, status: 'idle' as const, hasDesk: true, isDummy: false, chatLive: false, a2aPeer: null as string | null, cronLive: false }
+    const base = { inMeeting: false, status: 'IDLE' as AgentStatusV1, hasDesk: true, isDummy: false, chatLive: false, a2aPeer: null as string | null, cronLive: false }
     if (dutyOf({ ...base, a2aPeer: 'jun' }) !== 'a2a') problems.push('a2a tak jadi duty')
-    if (dutyOf({ ...base, a2aPeer: 'jun', status: 'working' }) !== 'a2a') {
+    if (dutyOf({ ...base, a2aPeer: 'jun', status: 'WORKING' }) !== 'a2a') {
       problems.push('a2a kalah oleh kerja-di-meja')
     }
     if (dutyOf({ ...base, a2aPeer: 'jun', inMeeting: true }) !== 'meeting') {
@@ -6021,6 +6045,108 @@ void (async () => {
     if (!/profMissing|peer profil hilang/.test(docSrc2)) problems.push('doctor tak bedakan peer-profil hilang')
 
     check('a2a-call-1: kunci-hilang=FAIL + peer resolvable + URL-penuh di prompt + kabel serve/spawn/kill + peer-profil', problems.length === 0, problems.join(' | '))
+  }
+
+  /* ---------------------------------------------------------- contracts -- */
+  console.log('\ncontracts (ADR-003, ADR-004)')
+
+  // AgentStatus: 9 nilai unik, tanpa WALKING (turunan klien), dan setiap status Hermes
+  // punya padanan yang valid.
+  {
+    const problems: string[] = []
+    if (AGENT_STATUSES.length !== 9) problems.push(`jumlah ${AGENT_STATUSES.length}, harus 9`)
+    if (new Set(AGENT_STATUSES).size !== AGENT_STATUSES.length) problems.push('ada nilai ganda')
+    if (isAgentStatus('WALKING')) problems.push('WALKING tidak boleh ada di kontrak backend')
+    if (isAgentStatus('idle')) problems.push('nilai lowercase Hermes lolos sebagai kontrak')
+    for (const [h, s] of Object.entries(AGENT_STATUS_FROM_HERMES)) {
+      if (!isAgentStatus(s)) problems.push(`hermes ${h} → ${s} bukan AgentStatus`)
+    }
+    check('contract-agent-1: AgentStatus 9 nilai, tanpa WALKING, padanan Hermes valid', problems.length === 0, problems.join(' | '))
+  }
+
+  // TaskStatus: tabel transisi lengkap dan konsisten dengan aturan ADR-004.
+  {
+    const problems: string[] = []
+    const all = TASK_STATUSES as readonly ContractTaskStatus[]
+    if (all.length !== 9) problems.push(`jumlah ${all.length}, harus 9`)
+    for (const s of all) {
+      if (!(s in TASK_TRANSITIONS)) problems.push(`${s} tidak punya baris transisi`)
+      for (const t of TASK_TRANSITIONS[s] ?? []) {
+        if (!isTaskStatus(t)) problems.push(`${s} → ${t} bukan TaskStatus`)
+        if (t === s) problems.push(`${s} → dirinya sendiri`)
+      }
+    }
+    for (const s of TERMINAL_TASK_STATUSES) {
+      if (TASK_TRANSITIONS[s].length) problems.push(`terminal ${s} punya transisi keluar`)
+    }
+    for (const s of all) {
+      if (TERMINAL_TASK_STATUSES.includes(s)) continue
+      if (!canTransitionTask(s, 'CANCELLED')) problems.push(`${s} tidak bisa dibatalkan`)
+    }
+    for (const s of all) {
+      if (canTransitionTask(s, 'FAILED') !== (s === 'RUNNING' || s === 'IN_REVIEW')) {
+        problems.push(`FAILED dari ${s} tidak sesuai ADR-004`)
+      }
+    }
+    if (canTransitionTask('QUEUED', 'COMPLETED')) problems.push('COMPLETED tanpa review')
+    if (canTransitionTask('RUNNING', 'COMPLETED')) problems.push('COMPLETED melompati IN_REVIEW')
+    if (!canTransitionTask('IN_REVIEW', 'RUNNING')) problems.push('revisi QA (IN_REVIEW → RUNNING) hilang')
+
+    // Setiap status non-terminal dapat dicapai dari PENDING.
+    const seen = new Set<ContractTaskStatus>(['PENDING'])
+    const queue: ContractTaskStatus[] = ['PENDING']
+    while (queue.length) for (const t of TASK_TRANSITIONS[queue.shift()!]) if (!seen.has(t)) { seen.add(t); queue.push(t) }
+    const unreachable = all.filter((s) => !seen.has(s))
+    if (unreachable.length) problems.push(`tidak terjangkau dari PENDING: ${unreachable.join(', ')}`)
+
+    for (const [h, s] of Object.entries(TASK_STATUS_FROM_HERMES)) {
+      if (s === null ? h !== 'archived' : !isTaskStatus(s)) problems.push(`hermes ${h} → ${s} salah`)
+    }
+    check('contract-task-1: TaskStatus 9 nilai, transisi ADR-004, terminal tertutup, semua terjangkau', problems.length === 0, problems.join(' | '))
+  }
+
+  // Adapter kabel → model tampilan (Phase 1): relasi id → nama, dan data yang tidak cocok
+  // tidak boleh menghasilkan badan "agent" tanpa data atau penanggung jawab palsu.
+  {
+    const problems: string[] = []
+    const at = '2026-12-19T00:00:00.000Z'
+    const agent = (id: string, name: string, extra: Partial<ApiAgent> = {}): ApiAgent => ({
+      id, workspace_id: 'ws', name, display_name: name.toUpperCase(), role: 'backend', division: 'tech',
+      desk_index: 1, status: 'IDLE', current_task_id: null, peer_agent_id: null, model: null, provider: null,
+      runtime: null, created_at: at, updated_at: at, ...extra,
+    })
+    const agents = [
+      agent('a1', 'dev', { status: 'COMMUNICATING', peer_agent_id: 'a2' }),
+      agent('a2', 'qa', { status: 'REVIEWING', peer_agent_id: 'a1' }),
+      agent('a3', 'ghost-peer', { status: 'COMMUNICATING', peer_agent_id: 'tidak-ada' }),
+    ]
+    const view = toOfficeAgents(agents)
+    if (view[0].peer !== 'qa') problems.push('peer COMMUNICATING tidak diselesaikan ke nama')
+    if (view[1].peer !== null) problems.push('peer bocor ke status selain COMMUNICATING')
+    if (view[2].peer !== null) problems.push('peer yang tidak dikenal tidak jadi null')
+    if (view[0].displayName !== 'DEV' || view[0].deskIndex !== 1) problems.push('field agent salah petakan')
+
+    const task = (id: string, assignee: string | null, extra: Partial<ApiTask> = {}): ApiTask => ({
+      id, workspace_id: 'ws', title: id, description: null, status: 'RUNNING', priority: 0,
+      assignee_agent_id: assignee, parent_task_ids: [], requires_approval: false, created_at: at,
+      updated_at: at, completed_at: null, archived_at: null, ...extra,
+    })
+    const tasks = toOfficeTasks([task('t1', 'a1'), task('t2', 'hilang'), task('t3', null, { archived_at: at, description: 'x' })], agents)
+    if (tasks[0].assignee !== 'dev') problems.push('assignee tidak diselesaikan ke nama agent')
+    if (tasks[1].assignee !== null) problems.push('assignee yang tidak dikenal tidak jadi null')
+    if (tasks[2].archivedAt !== at || tasks[2].body !== 'x') problems.push('arsip/uraian hilang')
+
+    const avatar = (slot: string, kind: 'dummy' | 'agent', agentId: string | null): ApiAvatar => ({
+      slot_id: slot, kind, agent_id: agentId, display_name: `slot ${slot}`, division: 'tech', x: 1, z: 2,
+      level: 0, facing: 0, activity: 'typing', anchored: false, updated_at: at,
+    })
+    const rows = toAvatarStates([avatar('s1', 'agent', 'a1'), avatar('s2', 'agent', 'hilang'), avatar('s3', 'dummy', null)], agents)
+    if (rows[0].name !== 'dev' || rows[0].kind !== 'agent' || !rows[0].spawned) problems.push('slot agent tidak memakai nama agent')
+    if (rows[1].kind !== 'dummy' || rows[1].name !== 'slot s2') problems.push('slot dengan agent hilang tidak kembali jadi dummy')
+    if (rows[2].kind !== 'dummy' || rows[2].avatarId !== 's3') problems.push('slot dummy salah petakan')
+    const back = toAvatarPositions(rows)
+    if (back[0].slot_id !== 's1' || back[0].x !== 1 || back[0].z !== 2) problems.push('posisi balik tidak memakai slot_id')
+    check('adapter-1: kabel → tampilan, relasi id → nama, data yatim tidak jadi agent palsu', problems.length === 0, problems.join(' | '))
   }
 
   /* ------------------------------------------------------------- result -- */

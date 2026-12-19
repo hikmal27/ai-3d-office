@@ -1,0 +1,300 @@
+# API v1 — Kontrak Frontend ↔ Backend
+
+Kontrak antara frontend (Next.js) dan backend AI 3D Office. Phase 1 dilayani oleh
+mock API (`scripts/mock-api.ts`); mulai Phase 2 oleh Go API, **dengan kontrak yang
+sama**. Tipe TypeScript sumber kebenarannya ada di `src/types/contracts.ts`.
+
+Keputusan terkait: ADR-002 (frontend hanya bicara ke Go), ADR-003 (`AgentStatus`),
+ADR-004 (`TaskStatus`), ADR-006 (dummy avatar / `office_locations`), ADR-008
+(polling → WebSocket).
+
+> `docs/API-SPEC.md` adalah dokumentasi route `/api/hermes/*` warisan upstream dan
+> **tidak** berlaku untuk kontrak ini.
+
+---
+
+## 1. Konvensi
+
+| Hal | Aturan |
+|---|---|
+| Base path | `/api/v1` |
+| Format | JSON, `Content-Type: application/json`, snake_case |
+| Waktu | ISO-8601 UTC (`2026-12-19T10:00:00Z`) |
+| Id | String opak. Mock memakai prefiks (`ws_`, `agt_`, `tsk_`, `run_`); Go memakai UUID. Klien tidak boleh mengurai id. |
+| Workspace | Endpoint yang tidak membawa id workspace di path memakai query `workspace_id` |
+| Auth | Belum ada di Phase 1. Phase 2: sesi/token dari `POST /api/v1/auth/login`; setiap query dibatasi workspace yang berhak diakses |
+| Cache | Balasan baca `Cache-Control: no-store` |
+
+### Cara frontend memanggil
+
+Browser selalu memanggil **same-origin** `/api/v1/*`. Next.js meneruskannya ke backend
+lewat rewrite di `next.config.mjs`:
+
+```
+browser ──► http://<app>/api/v1/...  ──(rewrite)──►  ${API_URL}/api/v1/...
+```
+
+`API_URL` default `http://127.0.0.1:8080`. Variabel ini dibaca saat `next dev` /
+`next build` dimulai; ubah lalu jalankan ulang. Tidak ada CORS karena browser tidak
+pernah memanggil backend langsung.
+
+### Error
+
+Semua balasan gagal berbentuk:
+
+```json
+{ "error": { "code": "invalid_transition", "message": "transisi CANCELLED → CANCELLED tidak diizinkan" } }
+```
+
+`message` aman ditampilkan ke pengguna. `code` stabil dan boleh dipakai klien untuk
+bercabang.
+
+| HTTP | `code` | Kapan |
+|---|---|---|
+| 400 | `invalid_json` | Body bukan objek JSON |
+| 400 | `validation_failed` | Field wajib kosong, terlalu panjang, nilai enum tidak dikenal, relasi ke workspace lain |
+| 400 | `workspace_required` | `workspace_id` tidak diisi |
+| 404 | `workspace_not_found`, `task_not_found`, `agent_not_found`, `not_found` | Resource atau route tidak ada |
+| 405 | `method_not_allowed` | Route ada, metode tidak |
+| 409 | `invalid_transition` | Perpindahan status task di luar ADR-004 |
+| 409 | `agent_exists` | Nama agent sudah dipakai di workspace |
+| 413 | `payload_too_large` | Body > 1 MB |
+| 5xx | — | Backend gagal. Saat backend mati, proxy Next membalas 500 teks biasa; klien menampilkannya sebagai "backend tidak merespons" |
+
+---
+
+## 2. Status
+
+### `AgentStatus` (ADR-003)
+
+`IDLE` · `THINKING` · `WORKING` · `COMMUNICATING` · `REVIEWING` · `MEETING` · `BLOCKED` · `COMPLETED` · `ERROR`
+
+- `WALKING` **tidak ada**: berjalan dihitung klien dari perubahan status.
+- `COMMUNICATING` wajib membawa `peer_agent_id`; status lain mengirim `null`.
+- `COMPLETED` bersifat sementara; backend mengembalikan agent ke `IDLE`.
+
+### `TaskStatus` (ADR-004)
+
+`PENDING` · `AWAITING_APPROVAL` · `QUEUED` · `RUNNING` · `IN_REVIEW` · `BLOCKED` · `COMPLETED` · `FAILED` · `CANCELLED`
+
+Terminal: `COMPLETED`, `FAILED`, `CANCELLED`. Arsip = kolom `archived_at`, bukan status.
+
+```
+PENDING ──► AWAITING_APPROVAL ──► QUEUED ──► RUNNING ──► IN_REVIEW ──► COMPLETED
+   └──────────────────────────────► QUEUED       │ ▲          └──► RUNNING (revisi QA)
+                                                 ▼ │
+                                               BLOCKED
+non-terminal ──► CANCELLED          RUNNING / IN_REVIEW ──► FAILED
+```
+
+Tabel lengkapnya `TASK_TRANSITIONS` di `src/types/contracts.ts`, diuji oleh
+`contract-task-1` di selftest. Backend menolak transisi lain dengan 409.
+
+---
+
+## 3. Objek
+
+### `Workspace`
+
+```json
+{ "id": "ws_demo", "name": "Demo Workspace", "slug": "demo", "created_at": "…" }
+```
+
+### `Agent`
+
+```json
+{
+  "id": "agt_research",
+  "workspace_id": "ws_demo",
+  "name": "research",
+  "display_name": "Research",
+  "role": "researcher",
+  "division": "tech",
+  "desk_index": 2,
+  "status": "WORKING",
+  "current_task_id": "tsk_research",
+  "peer_agent_id": null,
+  "model": "claude-haiku-5-5",
+  "provider": "anthropic",
+  "runtime": "cloud",
+  "created_at": "…",
+  "updated_at": "…"
+}
+```
+
+| Field | Catatan |
+|---|---|
+| `name` | Slug unik per workspace (`^[a-z0-9][a-z0-9-]*$`, ≤ 40). Kunci avatar di scene |
+| `role` | `ceo, orchestrator, manager, backend, frontend, qa, researcher, devops, marketing, seo, content, affiliator, finance`. Label, bukan izin (ADR-005) |
+| `division` | `exec, tech, growth, content` (ADR-005) |
+| `desk_index` | `Desk.index` di `src/lib/office/layout.ts`; `null` bila tidak kebagian meja. Dibagi dengan `assignDesks()` |
+| `runtime` | `local` (Ollama) / `cloud` / `null` |
+
+### `Task`
+
+```json
+{
+  "id": "tsk_payment",
+  "workspace_id": "ws_demo",
+  "title": "Integrasi gateway pembayaran",
+  "description": "Menunggu hasil riset untuk memilih penyedia.",
+  "status": "BLOCKED",
+  "priority": 2,
+  "assignee_agent_id": "agt_developer",
+  "parent_task_ids": ["tsk_research"],
+  "requires_approval": false,
+  "created_at": "…",
+  "updated_at": "…",
+  "completed_at": null,
+  "archived_at": null
+}
+```
+
+### `AgentRun`
+
+```json
+{
+  "id": "run_1a2b3c4d",
+  "task_id": "tsk_research",
+  "agent_id": "agt_research",
+  "status": "RUNNING",
+  "summary": null,
+  "error": null,
+  "started_at": "…",
+  "finished_at": null
+}
+```
+
+`status`: `RUNNING | SUCCEEDED | FAILED | CANCELLED`. Run yang masih `RUNNING` ditutup
+otomatis saat task mencapai status terminal.
+
+### `Avatar` (baris `office_locations`, ADR-006)
+
+```json
+{
+  "slot_id": "dummy:tech:0",
+  "kind": "agent",
+  "agent_id": "agt_developer",
+  "display_name": "Developer",
+  "division": "tech",
+  "x": -20.1, "z": -4.6, "level": 0, "facing": 3.14,
+  "activity": "typing",
+  "anchored": false,
+  "updated_at": "…"
+}
+```
+
+`kind: "dummy"` = pengisi ruangan; `agent_id` null dan tidak pernah bekerja. Slot yang
+menunjuk agent yang tidak ada diperlakukan klien sebagai dummy.
+
+### `Health`
+
+```json
+{ "level": "warn", "reasons": ["1 tugas terhambat", "1 tugas menunggu persetujuan"] }
+```
+
+`level`: `ok | warn | bad`. Menyalakan lampu lobby di scene.
+
+---
+
+## 4. Endpoint
+
+### Workspace & kantor
+
+| Method | Path | Body | Balasan |
+|---|---|---|---|
+| GET | `/workspaces` | — | `{ workspaces: Workspace[] }` |
+| GET | `/office/snapshot?workspace_id=` | — | `OfficeSnapshot` (lihat bawah) |
+| GET | `/office?workspace_id=` | — | `{ workspace_id, name }` |
+| PUT | `/office?workspace_id=` | `{ name }` (1–60) | `{ workspace_id, name }` |
+| PUT | `/office/avatars?workspace_id=` | `{ avatars: [{ slot_id, x, z, level, facing, activity }] }` | `{ saved }` |
+| GET | `/health` | — | `{ status: "ok" }` (kesehatan proses, bukan kantor) |
+
+`PUT /office/avatars` dipanggil scene secara berkala (debounced). Slot yang tidak
+dikenal dan slot `anchored` diabaikan, bukan dibuat. Posisi wander **tidak** menaikkan
+`last_sequence`.
+
+#### `OfficeSnapshot`
+
+```json
+{
+  "workspace": { … },
+  "office": { "workspace_id": "ws_demo", "name": "AI 3D Office" },
+  "agents": [ … ],
+  "tasks": [ … ],
+  "avatars": [ … ],
+  "health": { "level": "ok", "reasons": [] },
+  "last_sequence": 42,
+  "generated_at": "…"
+}
+```
+
+Satu balasan berisi seluruh keadaan kantor. Frontend membacanya tiap
+`NEXT_PUBLIC_POLL_MS` (default 4000 ms; 8000 ms saat terputus). Di Phase 5 snapshot
+menjadi titik awal sebelum berlangganan WebSocket mulai `last_sequence` (ADR-008).
+
+### Agent
+
+| Method | Path | Body | Balasan |
+|---|---|---|---|
+| GET | `/workspaces/:id/agents` | — | `{ agents: Agent[] }` |
+| POST | `/agents` | `{ workspace_id, name, role, division, display_name?, model?, provider?, runtime? }` | `201 { agent }` |
+| PUT | `/agents/:id` | `{ display_name?, model?, provider?, runtime? }` | `{ agent }` |
+
+### Task
+
+| Method | Path | Body | Balasan |
+|---|---|---|---|
+| GET | `/workspaces/:id/tasks` | — | `{ tasks: Task[] }` |
+| POST | `/tasks` | `{ workspace_id, title, description?, priority?, assignee_agent_id?, requires_approval?, parent_task_ids? }` | `201 { task }` berstatus `PENDING` |
+| GET | `/tasks/:id` | — | `{ task, runs: AgentRun[] }` |
+| POST | `/tasks/:id/execute` | — | `{ task }`: `PENDING → QUEUED`, atau `→ AWAITING_APPROVAL` bila `requires_approval` |
+| POST | `/tasks/:id/approve` | — | `{ task }`: `AWAITING_APPROVAL → QUEUED` |
+| POST | `/tasks/:id/cancel` | `{ reason? }` | `{ task }`: non-terminal `→ CANCELLED` |
+
+---
+
+## 5. Event (Phase 4–5)
+
+Belum dikirim di Phase 1; bentuknya sudah ditetapkan agar snapshot dan event memakai
+tipe yang sama (`EventEnvelope` di `src/types/contracts.ts`).
+
+```json
+{
+  "event_id": "evt_001",
+  "event_type": "agent.status_changed",
+  "workspace_id": "ws_demo",
+  "sequence": 43,
+  "timestamp": "2026-12-19T10:00:00Z",
+  "payload": {
+    "agent_id": "agt_developer",
+    "status": "COMMUNICATING",
+    "previous_status": "WORKING",
+    "task_id": "tsk_payment",
+    "peer_agent_id": "agt_qa"
+  }
+}
+```
+
+| `event_type` | Payload |
+|---|---|
+| `agent.status_changed` | `{ agent_id, status, previous_status, task_id, peer_agent_id }` |
+| `task.status_changed` | `{ task_id, status, previous_status, assignee_agent_id, reason }` |
+
+Event lain dari roadmap Phase 4 (`task.created`, `task.progress`, `agent.message`,
+`meeting.*`, …) ditambahkan ke tabel ini saat diimplementasikan. `sequence` monoton per
+workspace dan dibuat oleh Go; klien mengabaikan event dengan `sequence` ≤ yang sudah
+diterapkan.
+
+---
+
+## 6. Catatan untuk implementasi Go (Phase 2)
+
+- **Stabilitas meja.** Mock memanggil `assignDesks()` ulang setiap ada agent baru, sehingga
+  agent lama bisa berpindah meja. Go sebaiknya menyimpan `desk_index` dan hanya mengisi
+  meja kosong untuk agent baru.
+- **Status agent.** Mock menurunkan status agent dari task (QA → REVIEWING, assignee task
+  RUNNING → WORKING, dan seterusnya) karena AI Engine belum ada. Di Go, status datang dari
+  AI Engine lewat event (Phase 3–4).
+- **Divisi exec punya satu meja** (meja 9, lantai atas, hanya role `ceo`/`manager`). Agent
+  exec lainnya ditempatkan `assignDesks()` di meja cadangan divisi lain.

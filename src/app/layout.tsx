@@ -2,9 +2,8 @@ import type { Metadata, Viewport } from 'next'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'Hermes Virtual Office',
-  description:
-    'An open-source 3D virtual workspace and meeting simulator for autonomous AI agents.',
+  title: 'AI 3D Office',
+  description: 'Kantor virtual 3D untuk tim AI agent yang benar-benar menjalankan pekerjaan.',
 }
 
 /**

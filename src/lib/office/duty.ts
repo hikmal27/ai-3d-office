@@ -8,7 +8,7 @@
  * Modul ini murni (tanpa node:fs, tanpa three): dipakai server (route), klien (store/scene) dan
  * self-test.
  */
-import type { AgentStatus } from '@/types/hermes'
+import type { AgentStatus } from '@/types/contracts'
 
 /**
  * Urutan prioritas: rapat > a2a > kerja di meja > review > bebas.
@@ -52,18 +52,41 @@ export type DutyInput = {
   cronLive: boolean
 }
 
+/**
+ * Status agent (kontrak ADR-003) → tugas visual. SATU-SATUNYA penerjemah status ke
+ * perilaku avatar; scene, sprite, dan selftest semuanya lewat sini.
+ *
+ * | Status                                | Duty                         |
+ * |---------------------------------------|------------------------------|
+ * | peserta rapat hidup (`inMeeting`)     | meeting                      |
+ * | COMMUNICATING (lewat `a2aPeer`)       | a2a                          |
+ * | WORKING, THINKING, BLOCKED, ERROR     | desk                         |
+ * | MEETING tanpa rapat hidup             | desk                         |
+ * | REVIEWING                             | review                       |
+ * | IDLE, COMPLETED                       | idle                         |
+ *
+ * THINKING/BLOCKED/ERROR/COMPLETED dibedakan lewat label & indikator, bukan lewat
+ * tempat: semuanya duduk di meja kecuali COMPLETED yang kembali bebas.
+ *
+ * Ruang dan kursi rapat datang dari objek rapat (peserta + pembicara), bukan dari status
+ * agent. Status MEETING tanpa rapat hidup yang mencantumkan agent itu (meeting state baru
+ * ada di Phase 5) tidak punya kursi untuk dituju, jadi agent duduk di mejanya.
+ */
 export function dutyOf(i: DutyInput): Duty {
   if (i.inMeeting) return 'meeting'
   if (i.isDummy || !i.hasDesk) return 'idle'
   if (i.a2aPeer) return 'a2a'
-  if (i.status === 'working' || i.status === 'blocked') return 'desk'
+  if (AT_DESK.has(i.status)) return 'desk'
   if (i.chatLive) return 'desk'
-  if (i.status === 'review') return 'review'
+  if (i.status === 'REVIEWING') return 'review'
   // KEBIJAKAN, bukan fakta: lihat `cronPulse`. Hanya yang sedang bebas yang dipanggil kembali —
-  // agent yang sudah punya task kanban sudah diurus di atas.
-  if (i.cronLive && i.status === 'idle') return 'desk'
+  // agent yang sudah punya task sudah diurus di atas.
+  if (i.cronLive && i.status === 'IDLE') return 'desk'
   return 'idle'
 }
+
+/** Status yang membuat agent duduk di mejanya. */
+const AT_DESK: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['WORKING', 'THINKING', 'BLOCKED', 'ERROR', 'MEETING'])
 
 /**
  * Agent yang punya percakapan hidup: turn yang sedang berjalan di server, atau sesi yang

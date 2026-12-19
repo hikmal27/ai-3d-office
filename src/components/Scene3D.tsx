@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { createScene, type OfficeScene } from '@/lib/office/scene'
 import { useOffice } from '@/lib/store'
-import type { AgentDivision } from '@/types/hermes'
+import type { AgentDivision } from '@/types/contracts'
 
 type Props = {
   onScene: (s: OfficeScene | null) => void

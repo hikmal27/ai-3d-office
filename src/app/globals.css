@@ -458,10 +458,49 @@ button.vp-run:hover { border-left-color: #6f8fa3; background: #131c23; }
   padding: 2px 8px;
   white-space: nowrap;
 }
-.vp-label[data-status='working'] { border-color: #46c08a; color: #a8ecc7; }
-.vp-label[data-status='review'] { border-color: #f0b556; color: #f5d79a; }
-.vp-label[data-status='blocked'] { border-color: #e5726f; color: #f3b0ae; }
+.vp-label[data-status='WORKING'] { border-color: #46c08a; color: #a8ecc7; }
+.vp-label[data-status='REVIEWING'] { border-color: #f0b556; color: #f5d79a; }
+.vp-label[data-status='BLOCKED'] { border-color: #e5726f; color: #f3b0ae; }
+/* Status baru kontrak ADR-003. Indikator ringan di label; animasi khusus menyusul di Phase 5. */
+.vp-label[data-status='THINKING'] { border-color: #7fc8e8; color: #c3e6f5; }
+.vp-label[data-status='THINKING']::after { content: ' …'; }
+.vp-label[data-status='COMMUNICATING'] { border-color: #5ac8e0; color: #bfeaf4; }
+.vp-label[data-status='MEETING'] { border-color: #8f86d6; color: #cdc8f0; }
+.vp-label[data-status='COMPLETED'] { border-color: #6fae8a; color: #bfe3cd; }
+.vp-label[data-status='COMPLETED']::after { content: ' ✓'; }
+.vp-label[data-status='ERROR'] { border-color: #ff4d4d; color: #ffc2c2; background: #2a0f0ff2; }
+.vp-label[data-status='ERROR']::after { content: ' !'; font-weight: 700; }
 
+
+.vp-banner.vp-banner-action {
+  /* Banner dengan tombol (coba lagi) harus bisa diklik; banner biasa tetap tembus klik. */
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.vp-banner.vp-banner-action .vp-btn { margin-left: auto; }
+.vp-banner.vp-banner-stale { background: #3a2f17; border-color: #6d5a2c; }
+
+.vp-empty-state {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--vp-topbar-h, 58px) + 12px);
+  transform: translateX(-50%);
+  z-index: var(--z-side);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(440px, calc(100vw - 24px));
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  text-align: center;
+  backdrop-filter: blur(10px);
+}
 
 .vp-banner {
   /* fixed + lapisan teratas: panel layar penuh tidak boleh menyembunyikan error.

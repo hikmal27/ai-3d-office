@@ -1,7 +1,9 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import type { Agent, Meeting, Task } from '@/types/hermes'
+import type { Meeting } from '@/types/hermes'
+import type { OfficeAgent as Agent, OfficeTask as Task } from '@/types/office'
+import { dutyOf } from '@/lib/office/duty'
 import { useOffice } from '@/lib/store'
 import { columnOf } from '@/lib/office/board'
 import { NIGHT_PALETTE, paletteFor } from '@/lib/office/layout'
@@ -349,11 +351,22 @@ function agentSpot(a: Agent, i: number, meeting: Meeting | null) {
     return { x: seat.x, z: seat.z, seated: true }
   }
   const desk = a.deskIndex == null ? undefined : DESKS.find((d) => d.index === a.deskIndex)
-  if (desk && (a.status === 'working' || a.status === 'blocked')) {
+  // Sama dengan 3D: status → tempat lewat `dutyOf`, satu-satunya penerjemah (ADR-003).
+  // Percakapan (COMMUNICATING) digambar di meja sendiri; tampilan sprite tidak menggambar kunjungan.
+  const duty = dutyOf({
+    inMeeting: false,
+    status: a.status,
+    hasDesk: !!desk,
+    isDummy: false,
+    chatLive: false,
+    a2aPeer: null,
+    cronLive: false,
+  })
+  if (desk && (duty === 'desk' || a.status === 'COMMUNICATING')) {
     const seat = deskSeatWorld(desk)
     return { x: seat.x, z: seat.z, seated: true }
   }
-  if (desk && a.status === 'review') {
+  if (desk && duty === 'review') {
     const v = visitorSpot(desk)
     return { x: v.x, z: v.z, seated: false }
   }
@@ -443,7 +456,8 @@ function stepMotions(
 }
 
 const STATUS_DOT: Record<string, string> = {
-  working: '#5fd08d', review: '#e0b95f', blocked: '#e8705f', meeting: '#8f86d6', done: '#6fae8a', idle: '#9fb0b8',
+  WORKING: '#5fd08d', THINKING: '#7fc8e8', COMMUNICATING: '#5ac8e0', REVIEWING: '#e0b95f',
+  BLOCKED: '#e8705f', ERROR: '#ff4d4d', MEETING: '#8f86d6', COMPLETED: '#6fae8a', IDLE: '#9fb0b8',
 }
 
 function person(
@@ -607,7 +621,7 @@ function drawFrame(
   const bw = KANBAN_BOARD.w
   const topY = KANBAN_BOARD.y + KANBAN_BOARD.h / 2 - 0.55
   const columns: Task[][] = [[], [], [], []]
-  for (const task of tasks) columns[columnOf(task.status)].push(task)
+  for (const task of tasks) if (!task.archivedAt) columns[columnOf(task.status)].push(task)
   ctx.font = 'bold 8px ui-monospace, monospace'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'top'

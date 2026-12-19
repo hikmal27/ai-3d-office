@@ -3,19 +3,17 @@
 import { useEffect, useState } from 'react'
 import { useOffice } from '@/lib/store'
 import Collapsible from './Collapsible'
-import type { Agent, Task } from '@/types/hermes'
-import { fetchJson } from '@/lib/api'
+import { TASK_STATUS_LABEL } from './KanbanColumns'
+import { backend } from '@/lib/backend/client'
+import { toOfficeRuns } from '@/lib/backend/adapt'
+import { canTransitionTask } from '@/types/contracts'
+import type { OfficeAgent, OfficeRun, OfficeTask } from '@/types/office'
 
-type RunInfo = {
-  id: number
-  profile: string
-  status: string
-  outcome?: string | null
-  summary?: string | null
-  error?: string | null
-}
-
-/** "Intip layar": live log + steer/cancel for whoever occupies a desk. */
+/**
+ * "Intip layar": siapa yang duduk di meja ini, apa yang sedang ia kerjakan, run
+ * terakhirnya, dan tombol hentikan. Mengarahkan worker (steer) belum ada di kontrak
+ * v1; datang bersama AI Engine (Phase 3–4).
+ */
 export default function PeekPanel() {
   const desk = useOffice((s) => s.peekDesk)
   const setPeek = useOffice((s) => s.setPeek)
@@ -23,34 +21,28 @@ export default function PeekPanel() {
   const tasks = useOffice((s) => s.tasks)
   const load = useOffice((s) => s.load)
 
-  const [log, setLog] = useState('')
-  const [runs, setRuns] = useState<RunInfo[]>([])
-  const [msg, setMsg] = useState('')
+  const [runs, setRuns] = useState<OfficeRun[]>([])
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
 
-  const agent: Agent | undefined = agents.find((a) => a.deskIndex === desk)
-  const task: Task | undefined = tasks.find((t) => t.id === agent?.currentTaskId)
+  const agent: OfficeAgent | undefined = agents.find((a) => a.deskIndex === desk)
+  const task: OfficeTask | undefined = tasks.find((t) => t.id === agent?.currentTaskId)
 
   useEffect(() => {
+    setNote(null)
     if (!task) {
-      setLog('')
       setRuns([])
       return
     }
     let alive = true
     const pull = async () => {
-      // Polls every 5 s: a dropped packet must leave the last known log on screen
-      // rather than clearing it or flashing an error.
-      const res = await fetchJson<{ log?: string; runs?: RunInfo[] }>(
-        `/api/hermes/tasks/${task.id}`,
-        { cache: 'no-store' },
-      )
+      // Polls every 5 s: a dropped packet must leave the last known runs on screen
+      // rather than clearing them or flashing an error.
+      const res = await backend.getTask(task.id)
       if (!alive || !res.ok || !res.data) return
-      setLog(res.data.log || '')
-      setRuns(res.data.runs || [])
+      setRuns(toOfficeRuns(res.data.runs, useOffice.getState().agents))
     }
-    pull()
+    void pull()
     const id = setInterval(pull, 5000)
     return () => {
       alive = false
@@ -60,25 +52,14 @@ export default function PeekPanel() {
 
   if (desk == null) return null
 
-  async function act(action: 'steer' | 'cancel') {
+  async function cancel() {
     if (!task) return
     setBusy(true)
     setNote(null)
-    try {
-      const res = await fetchJson(`/api/hermes/tasks/${task.id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, message: msg }),
-      })
-      if (!res.ok) throw new Error(res.error || 'aksi gagal')
-      setNote(action === 'steer' ? 'Arahan terkirim ke worker.' : 'Worker claim dilepas.')
-      setMsg('')
-      void load()
-    } catch (e) {
-      setNote(`Gagal: ${(e as Error).message}`)
-    } finally {
-      setBusy(false)
-    }
+    const res = await backend.cancelTask(task.id, 'dihentikan dari meja')
+    setNote(res.ok ? 'Tugas dibatalkan.' : `Gagal: ${res.error || 'ditolak backend'}`)
+    if (res.ok) void load()
+    setBusy(false)
   }
 
   return (
@@ -95,31 +76,31 @@ export default function PeekPanel() {
           <div className="vp-kv">
             <span>status</span><b>{agent.status}</b>
           </div>
+          {agent.peer && (
+            <div className="vp-kv">
+              <span>bicara dengan</span><b>{agent.peer}</b>
+            </div>
+          )}
+          <div className="vp-kv">
+            <span>model</span><b>{agent.model ? `${agent.model}${agent.runtime ? ` · ${agent.runtime}` : ''}` : '—'}</b>
+          </div>
           <div className="vp-kv">
             <span>tugas</span><b>{task?.title || '— tidak ada tugas aktif —'}</b>
           </div>
+          {task && (
+            <div className="vp-kv">
+              <span>status tugas</span><b>{TASK_STATUS_LABEL[task.status]}</b>
+            </div>
+          )}
           {task && <code className="vp-code-block">{task.id}</code>}
 
           {task && (
             <>
-              <Collapsible
-                label="Log terakhir"
-                text={log}
-                count={log.trim() ? log.trim().split('\n').length : undefined}
-                defaultOpen
-                empty="log masih kosong"
-              />
-
-              <Collapsible
-                label="Riwayat run"
-                count={runs.length}
-                empty="belum ada run"
-              >
+              <Collapsible label="Riwayat run" count={runs.length} defaultOpen empty="belum ada run">
                 <div className="flex flex-col gap-1">
                   {runs.slice(-4).reverse().map((r) => (
                     <div key={r.id} className="vp-run">
                       <b>{r.status}</b>
-                      {r.outcome ? <span> · {r.outcome}</span> : null}
                       {r.summary ? <div className="vp-muted">{r.summary}</div> : null}
                       {r.error ? <div className="vp-err">{r.error}</div> : null}
                     </div>
@@ -127,22 +108,16 @@ export default function PeekPanel() {
                 </div>
               </Collapsible>
 
-              <div className="vp-sub">ARAHKAN / HENTIKAN</div>
-              <textarea
-                className="vp-input"
-                rows={3}
-                placeholder="fokus ke test postgres saja"
-                value={msg}
-                onChange={(e) => setMsg(e.target.value)}
-              />
-              <div className="flex gap-2">
-                <button className="vp-btn" disabled={busy || !msg.trim()} onClick={() => act('steer')}>
-                  Steer
-                </button>
-                <button className="vp-btn vp-btn-warn" disabled={busy} onClick={() => act('cancel')}>
-                  Hentikan
-                </button>
-              </div>
+              {canTransitionTask(task.status, 'CANCELLED') && (
+                <>
+                  <div className="vp-sub">HENTIKAN</div>
+                  <div className="flex gap-2">
+                    <button className="vp-btn vp-btn-warn" disabled={busy} onClick={() => void cancel()}>
+                      {busy ? '…' : 'Batalkan tugas'}
+                    </button>
+                  </div>
+                </>
+              )}
               {note && <div className="vp-note">{note}</div>}
             </>
           )}
