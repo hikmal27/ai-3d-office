@@ -7,9 +7,11 @@
 
 ## Menjalankan (Phase 1)
 
-Butuh Node 22 (`nvm use`). Hermes **tidak** diperlukan.
+Butuh Node 22. Hermes **tidak** diperlukan. Semua perintah dijalankan di `apps/web`.
 
 ```bash
+cd apps/web
+nvm use                # membaca apps/web/.nvmrc
 npm ci
 npm run mock:api:sim   # terminal 1 — mock API di 127.0.0.1:8080, task bergerak sendiri
 npm run dev            # terminal 2 — http://127.0.0.1:3001
@@ -25,6 +27,22 @@ npm run dev            # terminal 2 — http://127.0.0.1:3001
 Frontend memanggil `/api/v1/*` di origin yang sama; Next meneruskannya ke `API_URL`
 (default `http://127.0.0.1:8080`). Kontrak lengkap: [`docs/API-V1.md`](docs/API-V1.md).
 Mock API **bukan** backend: data di memori dan tanpa auth.
+
+### Struktur repository
+
+```text
+apps/
+  web/          Next.js + Three.js (fork Hermes Virtual Office) — aktif
+  api/          Go + Gin — Phase 2
+  ai-engine/    Python + LangGraph — Phase 3
+packages/
+  contracts/    Kontrak lintas service — sementara di apps/web/src/types/contracts.ts
+infrastructure/ Docker, Nginx, Postgres, Redis — Phase 6
+docs/           Dokumentasi (API-V1.md, arsitektur upstream)
+```
+
+Path di dokumentasi upstream di bawah (mis. `src/...`, `npm run ...`) kini relatif
+terhadap `apps/web/`.
 
 Panel khusus Hermes (rapat, spawn agent, cron, sistem, chat) tidak ditampilkan sejak
 Phase 1; penggantinya dibangun di Go/LangGraph. Dokumentasi di bawah ini adalah
