@@ -1417,7 +1417,7 @@ function execDesks(): Desk[] {
 export const DESKS: Desk[] = [...devDesks(), ...mktDesks(), ...contentDesks(), ...execDesks()]
 
 /** Urutan cadangan saat kolam meja satu divisi habis: tech → growth → content → exec. */
-const OVERFLOW_ORDER: AgentDivision[] = ['tech', 'growth', 'content', 'exec']
+export const OVERFLOW_ORDER: AgentDivision[] = ['tech', 'growth', 'content', 'exec']
 
 /**
  * Bagi meja: tiap agent ke meja divisinya dulu, sisanya ke meja KOSONG divisi lain.
