@@ -104,12 +104,12 @@ function bump(workspaceId: string) {
 
 /** Tujuh agent MVP, dipetakan ke divisi menurut ADR-005. */
 const SEED_AGENTS: { key: string; display: string; role: AgentRole; division: AgentDivision; model: string; runtime: ModelRuntime }[] = [
-  { key: 'supervisor', display: 'Supervisor', role: 'orchestrator', division: 'exec', model: 'claude-sonnet-5-5', runtime: 'cloud' },
-  { key: 'pm', display: 'Project Manager', role: 'manager', division: 'exec', model: 'claude-haiku-5-5', runtime: 'cloud' },
+  { key: 'supervisor', display: 'Supervisor', role: 'orchestrator', division: 'exec', model: 'gpt-6-luna', runtime: 'cloud' },
+  { key: 'pm', display: 'Project Manager', role: 'manager', division: 'exec', model: 'gpt-6-luna', runtime: 'cloud' },
   { key: 'finance', display: 'Finance', role: 'finance', division: 'exec', model: 'llama3.1:8b', runtime: 'local' },
-  { key: 'developer', display: 'Developer', role: 'backend', division: 'tech', model: 'claude-sonnet-5-5', runtime: 'cloud' },
+  { key: 'developer', display: 'Developer', role: 'backend', division: 'tech', model: 'gpt-6-luna', runtime: 'cloud' },
   { key: 'qa', display: 'QA', role: 'qa', division: 'tech', model: 'qwen2.5:14b', runtime: 'local' },
-  { key: 'research', display: 'Research', role: 'researcher', division: 'tech', model: 'claude-haiku-5-5', runtime: 'cloud' },
+  { key: 'research', display: 'Research', role: 'researcher', division: 'tech', model: 'gpt-6-luna', runtime: 'cloud' },
   { key: 'marketing', display: 'Marketing', role: 'marketing', division: 'growth', model: 'llama3.1:8b', runtime: 'local' },
 ]
 
@@ -133,7 +133,7 @@ function seed() {
         current_task_id: null,
         peer_agent_id: null,
         model: s.model,
-        provider: s.runtime === 'local' ? 'ollama' : 'anthropic',
+        provider: s.runtime === 'local' ? 'ollama' : 'openai',
         runtime: s.runtime,
         created_at: now(),
         updated_at: now(),
@@ -161,6 +161,7 @@ function seed() {
       updated_at: now(),
       completed_at: status === 'COMPLETED' ? now() : null,
       archived_at: null,
+      result: status === 'COMPLETED' ? 'Hasil contoh dari mock API.' : null,
       ...extra,
     })
     db.tasks.push(
@@ -396,6 +397,7 @@ function newTask(workspaceId: string, title: string, assignee: string | null, ex
     updated_at: now(),
     completed_at: null,
     archived_at: null,
+    result: null,
     ...extra,
   }
   db.tasks.push(task)

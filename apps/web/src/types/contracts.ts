@@ -245,6 +245,8 @@ export type ApiTask = {
   completed_at: string | null
   /** Arsip adalah atribut, bukan status (ADR-004). */
   archived_at: string | null
+  /** Keluaran akhir dari AI Engine, diisi saat COMPLETED (Phase 3). Mock lama tidak mengirimnya. */
+  result?: string | null
 }
 
 export type AgentRunStatus = 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'

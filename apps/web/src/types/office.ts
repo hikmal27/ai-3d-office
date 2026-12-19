@@ -45,6 +45,8 @@ export type OfficeTask = {
   updatedAt: string
   completedAt: string | null
   archivedAt: string | null
+  /** Hasil akhir dari AI Engine. */
+  result?: string
 }
 
 /** Satu run eksekusi, untuk panel detail. */

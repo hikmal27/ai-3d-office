@@ -55,6 +55,7 @@ export function toOfficeTasks(tasks: ApiTask[], agents: AgentRef[]): OfficeTask[
     updatedAt: t.updated_at,
     completedAt: t.completed_at,
     archivedAt: t.archived_at,
+    result: t.result ?? undefined,
   }))
 }
 
