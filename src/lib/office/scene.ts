@@ -45,7 +45,9 @@ import {
   type IdleSpot,
   type MeetingRoomId,
 } from './layout'
-import type { Agent, AgentDivision, AgentRole, Meeting, Task } from '@/types/hermes'
+import type { Meeting } from '@/types/hermes'
+import type { AgentDivision, AgentRole } from '@/types/contracts'
+import type { OfficeAgent as Agent, OfficeTask as Task } from '@/types/office'
 import { dutyOf, a2aTarget, type Duty, type WorkSignals } from './duty'
 import type { AvatarState } from './types'
 
@@ -297,7 +299,7 @@ export function createScene(
   const divisionOf = new Map<string, AgentDivision>()
   /** Latest avatar rows from the DB (positions restored on first sync). */
   let avatarRows: AvatarState[] = []
-  /** Latest Hermes roster. */
+  /** Latest agent roster (from the backend snapshot). */
   let agentRows: Agent[] = []
   let restored = false
 
@@ -311,13 +313,18 @@ export function createScene(
   /** Build the `Agent` view of a dummy so labels and poses have something to read. */
   function dummyAgent(row: AvatarState): Agent {
     return {
+      id: row.avatarId,
       name: row.name,
       displayName: row.name,
       role: DUMMY_ROLES[row.division] ?? 'backend',
       division: row.division,
-      soulExists: false,
       deskIndex: null,
-      status: 'idle',
+      status: 'IDLE',
+      currentTaskId: null,
+      peer: null,
+      model: null,
+      provider: null,
+      runtime: null,
     }
   }
 
@@ -504,6 +511,24 @@ export function createScene(
   /** Pasangan A2A yang masih hidup: agent → peer + meja peer. */
   let a2aLive = new Map<string, { peer: string | null; peerDesk: number | null }>()
 
+  /**
+   * Pasangan percakapan untuk satu agent: sinyal A2A lama, atau status COMMUNICATING
+   * dari kontrak v1 (ADR-003) yang membawa nama `peer`.
+   *
+   * Dua agent yang saling COMMUNICATING tidak boleh sama-sama berjalan ke meja lawannya
+   * (mereka akan bersilangan di lorong). Yang namanya lebih awal menerima di mejanya
+   * sendiri; yang lain datang menghampiri.
+   */
+  function a2aPairOf(agent: Agent): { peer: string | null; peerDesk: number | null } | null {
+    const legacy = a2aLive.get(agent.name)
+    if (legacy) return legacy
+    if (agent.status !== 'COMMUNICATING' || !agent.peer) return null
+    const peer = agentRows.find((x) => x.name === agent.peer)
+    const mutual = peer?.status === 'COMMUNICATING' && peer.peer === agent.name
+    const host = mutual && peer!.name.localeCompare(agent.name) < 0 ? null : peer
+    return { peer: agent.peer, peerDesk: host ? host.deskIndex ?? null : null }
+  }
+
   function setWork(w: WorkSignals) {
     chatLive = new Set(w.chatLive)
     cronLive = !!w.cron
@@ -615,7 +640,7 @@ export function createScene(
     const meetingLive = meeting?.state === 'queued' || meeting?.state === 'running'
     const inMeeting = !!(meeting && meetingLive && meeting.participants.includes(a.data.name))
     const myDesk = a.data.deskIndex != null ? deskByIndex(a.data.deskIndex) ?? null : null
-    const a2a = a2aLive.get(a.data.name) ?? null
+    const a2a = a2aPairOf(a.data)
     const duty = dutyOf({
       inMeeting,
       status: st,
@@ -696,7 +721,7 @@ export function createScene(
     // Peer tanpa meja / eksternal → agent mengambil panggilan di meja sendiri
     // (lihat `a2aTarget` di duty.ts). Tanpa meja sama sekali → jangan ke mana-mana.
     if (duty === 'a2a') {
-      const pair = a2aLive.get(a.data.name)
+      const pair = a2aPairOf(a.data)
       const ownIdx = a.data.deskIndex ?? null
       const t = a2aTarget(ownIdx, pair?.peerDesk ?? null, !!pair?.peer && pair.peer === a.data.name)
       const desk = t ? deskByIndex(t.deskIndex) ?? null : null
@@ -1142,7 +1167,7 @@ export function createScene(
       if (a.data.deskIndex != null && office.monitors[a.data.deskIndex]) {
         const mat = office.monitors[a.data.deskIndex].material as THREE.MeshStandardMaterial
         const st = a.data.status
-        const target = st === 'working' ? 1.9 : st === 'review' ? 1.35 : 0.55
+        const target = st === 'WORKING' || st === 'THINKING' ? 1.9 : st === 'REVIEWING' ? 1.35 : 0.55
         mat.emissiveIntensity += (target - mat.emissiveIntensity) * Math.min(1, dt * 4)
       }
 
@@ -1361,6 +1386,10 @@ export function createScene(
      */
     setHealth(level: Health['level']) {
       office.setHealth(level)
+    },
+    /** Papan nama di atas pintu lobby. */
+    setOfficeName(name: string) {
+      office.setOfficeName(name)
     },
     start,
     stop,

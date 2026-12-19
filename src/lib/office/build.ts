@@ -441,6 +441,9 @@ function whiteboardTexture() {
 
 /* ------------------------------------------------------------------ build -- */
 
+/** Tulisan papan nama lobby sebelum nama kantor dari API tiba. */
+const DEFAULT_SIGN_NAME = 'AI 3D OFFICE'
+
 export type OfficeProps = {
   group: THREE.Group
   monitors: THREE.Mesh[]
@@ -475,6 +478,8 @@ export type OfficeProps = {
   setHealth: (level: Health['level']) => void
   /** Bola lampunya, untuk selftest. */
   healthBulb: THREE.Mesh
+  /** Tulis ulang papan nama di atas pintu lobby dengan nama kantor dari API. */
+  setOfficeName: (name: string) => void
   applyPalette: (hour: number) => void
   dispose: () => void
 }
@@ -2542,7 +2547,7 @@ export function buildOffice(scene: THREE.Scene, hour: number) {
     namePlate.position.set(DOOR.x, 3.5, HALF_D + 0.08)
     namePlate.name = 'office-name-plate'
     group.add(namePlate)
-    const nameMat = new THREE.MeshStandardMaterial({ map: signTexture('HERMES OFFICE'), roughness: 0.55 })
+    const nameMat = new THREE.MeshStandardMaterial({ map: signTexture(DEFAULT_SIGN_NAME), roughness: 0.55 })
     const nameFace = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 0.8), nameMat)
     nameFace.position.set(DOOR.x, 3.5, HALF_D + 0.15)
     nameFace.name = 'office-name-face'
@@ -3354,6 +3359,24 @@ export function buildOffice(scene: THREE.Scene, hour: number) {
     healthLight.intensity = level === 'bad' ? 2.4 : level === 'warn' ? 1.2 : 0.35
   }
 
+  /**
+   * Papan nama lobby mengikuti nama kantor (GET /office, bisa diganti lewat klik papan).
+   * Teksturnya hanya dibuat ulang bila teksnya berubah: dipanggil tiap snapshot.
+   */
+  let signText = DEFAULT_SIGN_NAME
+  function setOfficeName(name: string) {
+    const text = name.trim().toUpperCase() || DEFAULT_SIGN_NAME
+    if (text === signText) return
+    const face = group.getObjectByName('office-name-face') as THREE.Mesh | undefined
+    if (!face) return
+    const mat = face.material as THREE.MeshStandardMaterial
+    const old = mat.map
+    mat.map = signTexture(text)
+    mat.needsUpdate = true
+    old?.dispose()
+    signText = text
+  }
+
   return {
     group,
     monitors,
@@ -3361,6 +3384,7 @@ export function buildOffice(scene: THREE.Scene, hour: number) {
     healthBulb: bulb,
     healthGroup,
     setHealth,
+    setOfficeName,
     boardSurface: boardSurface as THREE.Mesh,
     streaks,
     streetGroup,

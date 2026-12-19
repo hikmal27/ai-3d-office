@@ -16,17 +16,23 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 import { BOARD_COLUMNS, KANBAN_BOARD } from './layout'
-import type { Task } from '@/types/hermes'
+import { TASK_STATUSES } from '@/types/contracts'
+import type { OfficeTask as Task } from '@/types/office'
 
-/** Display 3D board has four columns; keep every task within those bounds. */
+/**
+ * Papan 3D punya empat kolom (`BOARD_COLUMNS`: TODO, JALAN, REVIEW, SELESAI); setiap
+ * status kontrak (ADR-004) harus jatuh di salah satunya. Status tak dikenal → TODO.
+ */
 export function columnOf(status: string): number {
   switch (status) {
-    case 'running':
+    case 'RUNNING':
+    case 'BLOCKED':
       return 1
-    case 'review':
+    case 'IN_REVIEW':
       return 2
-    case 'done':
-    case 'archived':
+    case 'COMPLETED':
+    case 'FAILED':
+    case 'CANCELLED':
       return 3
     default:
       return 0
@@ -117,11 +123,11 @@ export function buildBoardCards(board: THREE.Object3D, onClick: (taskId: string)
         const card = document.createElement('button')
         card.type = 'button'
         card.className = 'vp-board-card'
-        card.dataset.status = ['todo', 'triage', 'ready', 'scheduled', 'running', 'review', 'done', 'blocked', 'archived'].includes(t.status)
+        card.dataset.status = (TASK_STATUSES as readonly string[]).includes(t.status)
           ? t.status
           : 'unknown'
         card.textContent = t.title
-        card.title = `${t.id} · ${t.status === 'done' ? 'klaim selesai' : t.status} · ${t.assignee || 'tanpa penanggung jawab'} — klik untuk ${t.status === 'done' ? 'memeriksa bukti' : 'detail'}`
+        card.title = `${t.id} · ${t.status} · ${t.assignee || 'tanpa penanggung jawab'} — klik untuk detail`
         card.addEventListener('click', (e) => {
           e.stopPropagation()
           onClick(t.id)

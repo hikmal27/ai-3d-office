@@ -1,4 +1,38 @@
-# 🏢 Hermes Virtual Office
+# 🏢 AI 3D Office
+
+> **Fork dari [Hermes Virtual Office](https://github.com/JuniorXcoder/hermes-virtual-office)** (MIT).
+> Kantor 3D-nya dipertahankan; runtime Hermes diganti backend sendiri (Go + LangGraph).
+> Status: **Phase 1** — frontend membaca kontrak `/api/v1`, dilayani mock API sampai Go
+> tersedia di Phase 2.
+
+## Menjalankan (Phase 1)
+
+Butuh Node 22 (`nvm use`). Hermes **tidak** diperlukan.
+
+```bash
+npm ci
+npm run mock:api:sim   # terminal 1 — mock API di 127.0.0.1:8080, task bergerak sendiri
+npm run dev            # terminal 2 — http://127.0.0.1:3001
+```
+
+| Perintah | Fungsi |
+|---|---|
+| `npm run mock:api` | Mock API dengan data contoh statis (7 agent, 8 tugas) |
+| `npm run mock:api:sim` | Sama, plus simulasi: task maju QUEUED → RUNNING → IN_REVIEW → COMPLETED |
+| `npm run mock:api -- --empty` | Workspace tanpa agent, untuk menguji tampilan kosong |
+| `npm run typecheck` / `npm run selftest` | Pemeriksaan tipe dan invarian |
+
+Frontend memanggil `/api/v1/*` di origin yang sama; Next meneruskannya ke `API_URL`
+(default `http://127.0.0.1:8080`). Kontrak lengkap: [`docs/API-V1.md`](docs/API-V1.md).
+Mock API **bukan** backend: data di memori dan tanpa auth.
+
+Panel khusus Hermes (rapat, spawn agent, cron, sistem, chat) tidak ditampilkan sejak
+Phase 1; penggantinya dibangun di Go/LangGraph. Dokumentasi di bawah ini adalah
+dokumentasi **upstream** dan menjelaskan perilaku Hermes Virtual Office.
+
+---
+
+# Dokumentasi upstream — Hermes Virtual Office
 
 <div align="center">
 

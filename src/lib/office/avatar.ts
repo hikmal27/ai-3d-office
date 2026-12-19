@@ -12,7 +12,7 @@
  */
 import * as THREE from 'three'
 import { BALL_R, ROLE_COLORS } from './layout'
-import type { AgentRole } from '@/types/hermes'
+import type { AgentRole } from '@/types/contracts'
 
 export type Limb = {
   shoulder: THREE.Object3D

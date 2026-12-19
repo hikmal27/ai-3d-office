@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { createScene, type OfficeScene } from '@/lib/office/scene'
 import { useOffice } from '@/lib/store'
-import type { AgentDivision } from '@/types/hermes'
+import type { AgentDivision } from '@/types/contracts'
 
 type Props = {
   onScene: (s: OfficeScene | null) => void
@@ -26,6 +26,7 @@ export default function Scene3D({ onScene, onDummy, onBoard, onName }: Props) {
   const meeting = useOffice((s) => s.meeting)
   const view = useOffice((s) => s.view)
   const health = useOffice((s) => s.health)
+  const officeName = useOffice((s) => s.officeName)
   const work = useOffice((s) => s.work)
   const setPeek = useOffice((s) => s.setPeek)
   const select = useOffice((s) => s.select)
@@ -101,6 +102,10 @@ export default function Scene3D({ onScene, onDummy, onBoard, onName }: Props) {
   useEffect(() => {
     sceneRef.current?.setHealth(health.level)
   }, [health])
+
+  useEffect(() => {
+    sceneRef.current?.setOfficeName(officeName)
+  }, [officeName])
 
   // relay new meeting turns into speech bubbles
   const said = useRef(0)

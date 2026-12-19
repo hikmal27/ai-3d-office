@@ -7,7 +7,7 @@
  * apart means a stray value import can never drag `node:sqlite` into the browser
  * bundle.
  */
-import type { AgentDivision } from '@/types/hermes'
+import type { AgentDivision } from '@/types/contracts'
 
 /** A dummy or a real agent. Dummies are decoration until spawned (poin 4). */
 export type AvatarKind = 'dummy' | 'agent'

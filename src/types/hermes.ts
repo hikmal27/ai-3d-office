@@ -110,29 +110,12 @@ export type Agent = {
  * - growth: Marketing & SEO
  * - content: Content Creator & Affiliator
  */
-export type AgentDivision = 'exec' | 'tech' | 'growth' | 'content'
-
-export const DIVISION_LABEL: Record<AgentDivision, string> = {
-  exec: 'Eksekutif',
-  tech: 'Developer & Infrastructure',
-  growth: 'Marketing & SEO',
-  content: 'Content Creator & Affiliator',
-}
-
-export type AgentRole =
-  | 'ceo'
-  | 'orchestrator'
-  /** Division lead. Every staff member reports to one (poin 3). */
-  | 'manager'
-  | 'backend'
-  | 'frontend'
-  | 'qa'
-  | 'researcher'
-  | 'devops'
-  | 'marketing'
-  | 'seo'
-  | 'content'
-  | 'affiliator'
+// Pindah ke kontrak (ADR-005); diekspor ulang agar lapisan Hermes tetap terkompilasi.
+// Lapisan Hermes tidak mengenal role `finance` (baru di ADR-005), jadi role-nya dipersempit.
+import type { AgentDivision, AgentRole as ContractAgentRole } from './contracts'
+export type { AgentDivision } from './contracts'
+export { DIVISION_LABEL } from './contracts'
+export type AgentRole = Exclude<ContractAgentRole, 'finance'>
 
 export type AgentStatus =
   | 'idle'

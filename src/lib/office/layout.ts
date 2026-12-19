@@ -1,5 +1,5 @@
 import type { Activity } from './anim'
-import type { AgentDivision, AgentRole } from '@/types/hermes'
+import type { AgentDivision, AgentRole } from '@/types/contracts'
 
 /**
  * Office layout: the single source of truth for every placement.
@@ -2306,4 +2306,5 @@ export const ROLE_COLORS: Record<AgentRole, number> = {
   seo: 0x5ac8e0,
   content: 0xa5e05a,
   affiliator: 0xc05ae0,
+  finance: 0x3fb5a8,
 }

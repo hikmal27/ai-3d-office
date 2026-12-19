@@ -14,7 +14,7 @@
  * replaces it stand in exactly the same place.
  */
 import { DESKS, RECEPTION, deskSeatWorld } from './layout'
-import type { AgentDivision } from '@/types/hermes'
+import type { AgentDivision } from '@/types/contracts'
 import type { DummySpec } from './db'
 
 /** Readable placeholder names, per division, in desk order (manager first). */

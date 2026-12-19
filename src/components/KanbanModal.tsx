@@ -34,7 +34,7 @@ export default function KanbanModal({ onClose }: { onClose: () => void }) {
           <div>
             <h3>Papan Kanban</h3>
             <p className="vp-sub">
-              {tasks.length} tugas · klik kartu untuk membuka detail
+              {tasks.filter((t) => !t.archivedAt).length} tugas · klik kartu untuk membuka detail
             </p>
           </div>
           <button className="vp-btn ml-auto" onClick={onClose}>
@@ -42,7 +42,7 @@ export default function KanbanModal({ onClose }: { onClose: () => void }) {
           </button>
         </header>
         <div className="vp-kanban-scroll">
-          <KanbanColumns search freshness closeAfterOpen={onClose} />
+          <KanbanColumns search closeAfterOpen={onClose} />
         </div>
       </div>
     </div>
