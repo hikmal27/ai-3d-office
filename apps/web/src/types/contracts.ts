@@ -174,6 +174,34 @@ export type ApiWorkspace = {
   name: string
   slug: string
   created_at: string
+  /** Peran pengguna yang meminta di workspace ini (RBAC Go, Phase 2). */
+  role?: WorkspaceRole
+}
+
+/**
+ * Peran RBAC per workspace. Bukan role agent: peran ini milik MANUSIA dan menentukan izin
+ * (viewer membaca; member membuat/menjalankan/membatalkan tugas; admin juga menyetujui,
+ * mengelola agent, dan pengaturan kantor; owner mengelola workspace).
+ */
+export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'viewer'
+
+export const WORKSPACE_ROLE_RANK: Record<WorkspaceRole, number> = { viewer: 1, member: 2, admin: 3, owner: 4 }
+
+/** true bila `role` setidaknya `min`. Peran tak dikenal (mis. mock lama) dianggap owner. */
+export function roleAtLeast(role: WorkspaceRole | null | undefined, min: WorkspaceRole): boolean {
+  if (!role) return true
+  return (WORKSPACE_ROLE_RANK[role] ?? 0) >= WORKSPACE_ROLE_RANK[min]
+}
+
+export type ApiUser = {
+  id: string
+  email: string
+  display_name: string
+}
+
+export type LoginInput = {
+  email: string
+  password: string
 }
 
 /** Lokasi model yang dipakai agent (roadmap: hybrid local + cloud). */

@@ -6,7 +6,7 @@ import Collapsible from './Collapsible'
 import { TASK_STATUS_LABEL } from './KanbanColumns'
 import { backend } from '@/lib/backend/client'
 import { toOfficeRuns } from '@/lib/backend/adapt'
-import { canTransitionTask } from '@/types/contracts'
+import { canTransitionTask, roleAtLeast } from '@/types/contracts'
 import type { OfficeAgent, OfficeRun, OfficeTask } from '@/types/office'
 
 /**
@@ -20,6 +20,7 @@ export default function PeekPanel() {
   const agents = useOffice((s) => s.agents)
   const tasks = useOffice((s) => s.tasks)
   const load = useOffice((s) => s.load)
+  const canWrite = roleAtLeast(useOffice((s) => s.workspaceRole), 'member')
 
   const [runs, setRuns] = useState<OfficeRun[]>([])
   const [busy, setBusy] = useState(false)
@@ -108,7 +109,7 @@ export default function PeekPanel() {
                 </div>
               </Collapsible>
 
-              {canTransitionTask(task.status, 'CANCELLED') && (
+              {canWrite && canTransitionTask(task.status, 'CANCELLED') && (
                 <>
                   <div className="vp-sub">HENTIKAN</div>
                   <div className="flex gap-2">

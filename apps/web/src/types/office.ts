@@ -68,7 +68,8 @@ export type OfficeRun = {
  *   data terakhir yang berhasil dibaca (basi), bukan data sekarang.
  */
 export type ConnectionState = {
-  state: 'connecting' | 'online' | 'offline'
+  /** `unauthenticated`: backend membalas 401 — tampilkan login, jangan tampilkan data lama. */
+  state: 'connecting' | 'online' | 'offline' | 'unauthenticated'
   /** Epoch ms snapshot terakhir yang berhasil; null bila belum pernah. */
   lastOkAt: number | null
   /** Pesan kegagalan terakhir, aman ditampilkan ke pengguna. */

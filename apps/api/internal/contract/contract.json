@@ -1,0 +1,524 @@
+{
+  "$comment": "DIBANGKITKAN oleh apps/web/scripts/export-contract.ts — jangan diedit tangan. npm run contract:export",
+  "agent_divisions": [
+    "exec",
+    "tech",
+    "growth",
+    "content"
+  ],
+  "division_labels": {
+    "exec": "Eksekutif",
+    "tech": "Developer & Infrastructure",
+    "growth": "Marketing & SEO",
+    "content": "Content Creator & Affiliator"
+  },
+  "agent_roles": [
+    "ceo",
+    "orchestrator",
+    "manager",
+    "backend",
+    "frontend",
+    "qa",
+    "researcher",
+    "devops",
+    "marketing",
+    "seo",
+    "content",
+    "affiliator",
+    "finance"
+  ],
+  "agent_statuses": [
+    "IDLE",
+    "THINKING",
+    "WORKING",
+    "COMMUNICATING",
+    "REVIEWING",
+    "MEETING",
+    "BLOCKED",
+    "COMPLETED",
+    "ERROR"
+  ],
+  "agent_statuses_with_peer": [
+    "COMMUNICATING"
+  ],
+  "task_statuses": [
+    "PENDING",
+    "AWAITING_APPROVAL",
+    "QUEUED",
+    "RUNNING",
+    "IN_REVIEW",
+    "BLOCKED",
+    "COMPLETED",
+    "FAILED",
+    "CANCELLED"
+  ],
+  "terminal_task_statuses": [
+    "COMPLETED",
+    "FAILED",
+    "CANCELLED"
+  ],
+  "task_transitions": {
+    "PENDING": [
+      "AWAITING_APPROVAL",
+      "QUEUED",
+      "CANCELLED"
+    ],
+    "AWAITING_APPROVAL": [
+      "QUEUED",
+      "CANCELLED"
+    ],
+    "QUEUED": [
+      "RUNNING",
+      "CANCELLED"
+    ],
+    "RUNNING": [
+      "IN_REVIEW",
+      "BLOCKED",
+      "FAILED",
+      "CANCELLED"
+    ],
+    "BLOCKED": [
+      "RUNNING",
+      "CANCELLED"
+    ],
+    "IN_REVIEW": [
+      "COMPLETED",
+      "RUNNING",
+      "FAILED",
+      "CANCELLED"
+    ],
+    "COMPLETED": [],
+    "FAILED": [],
+    "CANCELLED": []
+  },
+  "office": {
+    "ceo_room_roles": [
+      "ceo",
+      "manager"
+    ],
+    "overflow_order": [
+      "tech",
+      "growth",
+      "content",
+      "exec"
+    ],
+    "desks": [
+      {
+        "index": 0,
+        "division": "tech",
+        "seat": "manager",
+        "level": 0,
+        "seat_x": -23.46,
+        "seat_z": -13.875,
+        "seat_facing": 4.712389
+      },
+      {
+        "index": 1,
+        "division": "tech",
+        "seat": "staff",
+        "level": 0,
+        "seat_x": -19.94,
+        "seat_z": -16.475,
+        "seat_facing": 1.570796
+      },
+      {
+        "index": 2,
+        "division": "tech",
+        "seat": "staff",
+        "level": 0,
+        "seat_x": -19.94,
+        "seat_z": -11.275,
+        "seat_facing": 1.570796
+      },
+      {
+        "index": 3,
+        "division": "growth",
+        "seat": "manager",
+        "level": 0,
+        "seat_x": -20.06,
+        "seat_z": -3.4,
+        "seat_facing": 4.712389
+      },
+      {
+        "index": 4,
+        "division": "growth",
+        "seat": "staff",
+        "level": 0,
+        "seat_x": -20.06,
+        "seat_z": 0,
+        "seat_facing": 4.712389
+      },
+      {
+        "index": 5,
+        "division": "growth",
+        "seat": "staff",
+        "level": 0,
+        "seat_x": -20.06,
+        "seat_z": 3.4,
+        "seat_facing": 4.712389
+      },
+      {
+        "index": 6,
+        "division": "content",
+        "seat": "manager",
+        "level": 0,
+        "seat_x": -25,
+        "seat_z": 14.96,
+        "seat_facing": 6.283185
+      },
+      {
+        "index": 7,
+        "division": "content",
+        "seat": "staff",
+        "level": 0,
+        "seat_x": -21,
+        "seat_z": 15.76,
+        "seat_facing": 6.283185
+      },
+      {
+        "index": 8,
+        "division": "content",
+        "seat": "staff",
+        "level": 0,
+        "seat_x": -17,
+        "seat_z": 14.96,
+        "seat_facing": 6.283185
+      },
+      {
+        "index": 9,
+        "division": "exec",
+        "seat": "manager",
+        "level": 1,
+        "seat_x": -23.6,
+        "seat_z": -19.1,
+        "seat_facing": 6.283185
+      }
+    ],
+    "dummies": [
+      {
+        "slot_id": "dummy:tech:0",
+        "display_name": "Dev Manager",
+        "division": "tech",
+        "x": -23.46,
+        "z": -13.875,
+        "level": 0,
+        "facing": 4.712389,
+        "activity": "typing",
+        "anchored": false
+      },
+      {
+        "slot_id": "dummy:tech:1",
+        "display_name": "Dev Staff 1",
+        "division": "tech",
+        "x": -19.94,
+        "z": -16.475,
+        "level": 0,
+        "facing": 1.570796,
+        "activity": "typing",
+        "anchored": false
+      },
+      {
+        "slot_id": "dummy:tech:2",
+        "display_name": "Dev Staff 2",
+        "division": "tech",
+        "x": -19.94,
+        "z": -11.275,
+        "level": 0,
+        "facing": 1.570796,
+        "activity": "typing",
+        "anchored": false
+      },
+      {
+        "slot_id": "dummy:growth:3",
+        "display_name": "Mkt Manager",
+        "division": "growth",
+        "x": -20.06,
+        "z": -3.4,
+        "level": 0,
+        "facing": 4.712389,
+        "activity": "typing",
+        "anchored": false
+      },
+      {
+        "slot_id": "dummy:growth:4",
+        "display_name": "Mkt Staff 1",
+        "division": "growth",
+        "x": -20.06,
+        "z": 0,
+        "level": 0,
+        "facing": 4.712389,
+        "activity": "typing",
+        "anchored": false
+      },
+      {
+        "slot_id": "dummy:growth:5",
+        "display_name": "Mkt Staff 2",
+        "division": "growth",
+        "x": -20.06,
+        "z": 3.4,
+        "level": 0,
+        "facing": 4.712389,
+        "activity": "typing",
+        "anchored": false
+      },
+      {
+        "slot_id": "dummy:content:6",
+        "display_name": "Content Manager",
+        "division": "content",
+        "x": -25,
+        "z": 14.96,
+        "level": 0,
+        "facing": 6.283185,
+        "activity": "typing",
+        "anchored": false
+      },
+      {
+        "slot_id": "dummy:content:7",
+        "display_name": "Content Staff 1",
+        "division": "content",
+        "x": -21,
+        "z": 15.76,
+        "level": 0,
+        "facing": 6.283185,
+        "activity": "typing",
+        "anchored": false
+      },
+      {
+        "slot_id": "dummy:content:8",
+        "display_name": "Content Staff 2",
+        "division": "content",
+        "x": -17,
+        "z": 14.96,
+        "level": 0,
+        "facing": 6.283185,
+        "activity": "typing",
+        "anchored": false
+      },
+      {
+        "slot_id": "dummy:lobby:reception",
+        "display_name": "Resepsionis",
+        "division": "exec",
+        "x": -7,
+        "z": 17.45,
+        "level": 0,
+        "facing": 0,
+        "activity": "typing",
+        "anchored": true
+      }
+    ]
+  },
+  "fixtures": {
+    "desk_assignment": [
+      {
+        "name": "seed-7-agent",
+        "members": [
+          {
+            "name": "supervisor",
+            "division": "exec",
+            "role": "orchestrator",
+            "busy": false
+          },
+          {
+            "name": "pm",
+            "division": "exec",
+            "role": "manager",
+            "busy": false
+          },
+          {
+            "name": "finance",
+            "division": "exec",
+            "role": "finance",
+            "busy": false
+          },
+          {
+            "name": "developer",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "qa",
+            "division": "tech",
+            "role": "qa",
+            "busy": false
+          },
+          {
+            "name": "research",
+            "division": "tech",
+            "role": "researcher",
+            "busy": false
+          },
+          {
+            "name": "marketing",
+            "division": "growth",
+            "role": "marketing",
+            "busy": false
+          }
+        ],
+        "expected": {
+          "supervisor": 5,
+          "pm": 9,
+          "finance": 4,
+          "developer": 0,
+          "qa": 1,
+          "research": 2,
+          "marketing": 3
+        }
+      },
+      {
+        "name": "crowd-overflow",
+        "members": [
+          {
+            "name": "agent-00",
+            "division": "exec",
+            "role": "ceo",
+            "busy": true
+          },
+          {
+            "name": "agent-01",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "agent-02",
+            "division": "growth",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "agent-03",
+            "division": "content",
+            "role": "backend",
+            "busy": true
+          },
+          {
+            "name": "agent-04",
+            "division": "exec",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "agent-05",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "agent-06",
+            "division": "growth",
+            "role": "backend",
+            "busy": true
+          },
+          {
+            "name": "agent-07",
+            "division": "content",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "agent-08",
+            "division": "exec",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "agent-09",
+            "division": "tech",
+            "role": "backend",
+            "busy": true
+          },
+          {
+            "name": "agent-10",
+            "division": "growth",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "agent-11",
+            "division": "content",
+            "role": "backend",
+            "busy": false
+          }
+        ],
+        "expected": {
+          "agent-00": 9,
+          "agent-01": 1,
+          "agent-02": 4,
+          "agent-03": 6,
+          "agent-04": null,
+          "agent-05": 2,
+          "agent-06": 3,
+          "agent-07": 7,
+          "agent-08": null,
+          "agent-09": 0,
+          "agent-10": 5,
+          "agent-11": 8
+        }
+      },
+      {
+        "name": "name-order",
+        "members": [
+          {
+            "name": "ab",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "a-b",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "a1",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "b",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "a",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "a-1",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "z9",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          },
+          {
+            "name": "z-a",
+            "division": "tech",
+            "role": "backend",
+            "busy": false
+          }
+        ],
+        "expected": {
+          "ab": 4,
+          "a-b": 2,
+          "a1": 3,
+          "b": 5,
+          "a": 0,
+          "a-1": 1,
+          "z9": 7,
+          "z-a": 6
+        }
+      }
+    ]
+  }
+}

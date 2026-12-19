@@ -16,7 +16,9 @@ import type {
   ApiOffice,
   ApiTask,
   ApiTaskDetail,
+  ApiUser,
   ApiWorkspace,
+  LoginInput,
   AvatarPositionInput,
   CreateTaskInput,
   OfficeSnapshot,
@@ -63,6 +65,11 @@ const q = (workspaceId: string) => `workspace_id=${encodeURIComponent(workspaceI
 const id = (value: string) => encodeURIComponent(value)
 
 export const backend = {
+  /** Membuat sesi; Go menyetel cookie httpOnly `aio_session` lewat rewrite Next. */
+  login: (input: LoginInput) => send<{ user: ApiUser }>('POST', '/auth/login', input),
+  logout: () => send<{ ok: boolean }>('POST', '/auth/logout', {}),
+  me: () => get<{ user: ApiUser }>('/auth/me'),
+
   listWorkspaces: () => get<{ workspaces: ApiWorkspace[] }>('/workspaces'),
 
   getSnapshot: (workspaceId: string) => get<OfficeSnapshot>(`/office/snapshot?${q(workspaceId)}`),
