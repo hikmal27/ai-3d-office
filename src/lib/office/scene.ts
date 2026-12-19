@@ -1387,6 +1387,10 @@ export function createScene(
     setHealth(level: Health['level']) {
       office.setHealth(level)
     },
+    /** Papan nama di atas pintu lobby. */
+    setOfficeName(name: string) {
+      office.setOfficeName(name)
+    },
     start,
     stop,
     resize,
