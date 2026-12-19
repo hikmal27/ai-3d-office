@@ -26,4 +26,4 @@ npm-debug.log*
 *.tsbuildinfo
 
 # scratch scripts — type-checked by `next build` if left in the tree
-/tmp/
+/apps/web/tmp/

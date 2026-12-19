@@ -1,8 +1,8 @@
 # API v1 — Kontrak Frontend ↔ Backend
 
 Kontrak antara frontend (Next.js) dan backend AI 3D Office. Phase 1 dilayani oleh
-mock API (`scripts/mock-api.ts`); mulai Phase 2 oleh Go API, **dengan kontrak yang
-sama**. Tipe TypeScript sumber kebenarannya ada di `src/types/contracts.ts`.
+mock API (`apps/web/scripts/mock-api.ts`); mulai Phase 2 oleh Go API, **dengan kontrak yang
+sama**. Tipe TypeScript sumber kebenarannya ada di `apps/web/src/types/contracts.ts`.
 
 Keputusan terkait: ADR-002 (frontend hanya bicara ke Go), ADR-003 (`AgentStatus`),
 ADR-004 (`TaskStatus`), ADR-006 (dummy avatar / `office_locations`), ADR-008
@@ -28,7 +28,7 @@ ADR-004 (`TaskStatus`), ADR-006 (dummy avatar / `office_locations`), ADR-008
 ### Cara frontend memanggil
 
 Browser selalu memanggil **same-origin** `/api/v1/*`. Next.js meneruskannya ke backend
-lewat rewrite di `next.config.mjs`:
+lewat rewrite di `apps/web/next.config.mjs`:
 
 ```
 browser ──► http://<app>/api/v1/...  ──(rewrite)──►  ${API_URL}/api/v1/...
@@ -87,7 +87,7 @@ PENDING ──► AWAITING_APPROVAL ──► QUEUED ──► RUNNING ──►
 non-terminal ──► CANCELLED          RUNNING / IN_REVIEW ──► FAILED
 ```
 
-Tabel lengkapnya `TASK_TRANSITIONS` di `src/types/contracts.ts`, diuji oleh
+Tabel lengkapnya `TASK_TRANSITIONS` di `apps/web/src/types/contracts.ts`, diuji oleh
 `contract-task-1` di selftest. Backend menolak transisi lain dengan 409.
 
 ---
@@ -127,7 +127,7 @@ Tabel lengkapnya `TASK_TRANSITIONS` di `src/types/contracts.ts`, diuji oleh
 | `name` | Slug unik per workspace (`^[a-z0-9][a-z0-9-]*$`, ≤ 40). Kunci avatar di scene |
 | `role` | `ceo, orchestrator, manager, backend, frontend, qa, researcher, devops, marketing, seo, content, affiliator, finance`. Label, bukan izin (ADR-005) |
 | `division` | `exec, tech, growth, content` (ADR-005) |
-| `desk_index` | `Desk.index` di `src/lib/office/layout.ts`; `null` bila tidak kebagian meja. Dibagi dengan `assignDesks()` |
+| `desk_index` | `Desk.index` di `apps/web/src/lib/office/layout.ts`; `null` bila tidak kebagian meja. Dibagi dengan `assignDesks()` |
 | `runtime` | `local` (Ollama) / `cloud` / `null` |
 
 ### `Task`
@@ -257,7 +257,7 @@ menjadi titik awal sebelum berlangganan WebSocket mulai `last_sequence` (ADR-008
 ## 5. Event (Phase 4–5)
 
 Belum dikirim di Phase 1; bentuknya sudah ditetapkan agar snapshot dan event memakai
-tipe yang sama (`EventEnvelope` di `src/types/contracts.ts`).
+tipe yang sama (`EventEnvelope` di `apps/web/src/types/contracts.ts`).
 
 ```json
 {

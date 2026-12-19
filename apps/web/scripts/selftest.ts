@@ -5808,8 +5808,8 @@ void (async () => {
       if (!/docs\/patches\/hermes-a2a-unknown-path-404\.README\.md/.test(docSrcFt)) {
         hp.push('string fix fallthrough tak menyebut berkas dokumen patch')
       }
-      const patchP = new URL('../docs/patches/hermes-a2a-unknown-path-404.patch', import.meta.url)
-      const readmeP = new URL('../docs/patches/hermes-a2a-unknown-path-404.README.md', import.meta.url)
+      const patchP = new URL('../../../docs/patches/hermes-a2a-unknown-path-404.patch', import.meta.url)
+      const readmeP = new URL('../../../docs/patches/hermes-a2a-unknown-path-404.README.md', import.meta.url)
       let patchTxt = ''
       try { patchTxt = readFileSync(patchP, 'utf8') } catch { hp.push('docs/patches/hermes-a2a-unknown-path-404.patch hilang') }
       try {
