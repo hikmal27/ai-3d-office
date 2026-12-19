@@ -132,12 +132,12 @@ type seedAgent struct {
 
 // Tujuh agent MVP (ADR-005), sama dengan mock API.
 var seedAgents = []seedAgent{
-	{"supervisor", "Supervisor", "orchestrator", "exec", "claude-sonnet-5-5", "cloud"},
-	{"pm", "Project Manager", "manager", "exec", "claude-haiku-5-5", "cloud"},
+	{"supervisor", "Supervisor", "orchestrator", "exec", "gpt-6-luna", "cloud"},
+	{"pm", "Project Manager", "manager", "exec", "gpt-6-luna", "cloud"},
 	{"finance", "Finance", "finance", "exec", "llama3.1:8b", "local"},
-	{"developer", "Developer", "backend", "tech", "claude-sonnet-5-5", "cloud"},
+	{"developer", "Developer", "backend", "tech", "gpt-6-luna", "cloud"},
 	{"qa", "QA", "qa", "tech", "qwen2.5:14b", "local"},
-	{"research", "Research", "researcher", "tech", "claude-haiku-5-5", "cloud"},
+	{"research", "Research", "researcher", "tech", "gpt-6-luna", "cloud"},
 	{"marketing", "Marketing", "marketing", "growth", "llama3.1:8b", "local"},
 }
 
@@ -193,7 +193,7 @@ func (s *Service) Seed(ctx context.Context, opt SeedOptions) (SeedResult, error)
 			// Workspace kosong: bagi meja sekaligus dengan kebijakan yang sama dengan scene.
 			desks := office.AssignAll(members)
 			for i, a := range seedAgents {
-				provider := "anthropic"
+				provider := "openai"
 				if a.runtime == "local" {
 					provider = "ollama"
 				}

@@ -67,6 +67,7 @@ func NewRouter(svc *service.Service, cfg config.Config, log *slog.Logger) *gin.E
 	// Rute internal hanya ada bila token layanan diset; tanpa token rutenya 404.
 	if cfg.InternalToken != "" {
 		in := r.Group("/internal/v1", requireInternalToken(cfg.InternalToken), requireJSON())
+		in.GET("/workspaces/:id/agents", h.internalListAgents)
 		in.GET("/tasks/:id", h.internalGetTask)
 		in.POST("/tasks/:id/transition", h.internalTransition)
 		in.PUT("/agents/:id/status", h.internalAgentStatus)
@@ -269,6 +270,11 @@ func (h *handlers) snapshot(c *gin.Context) {
 }
 
 // -------------------------------------------------------------- internal --
+
+func (h *handlers) internalListAgents(c *gin.Context) {
+	v, err := h.svc.ListAgentsInternal(c, c.Param("id"))
+	respond(h, c, http.StatusOK, func(v []service.Agent) any { return gin.H{"agents": v} }, v, err)
+}
 
 func (h *handlers) internalGetTask(c *gin.Context) {
 	v, err := h.svc.GetTaskInternal(c, c.Param("id"))

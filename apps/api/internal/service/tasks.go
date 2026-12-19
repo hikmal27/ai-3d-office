@@ -242,6 +242,15 @@ type TransitionInput struct {
 	Reason  string `json:"reason"`
 	Summary string `json:"summary"`
 	Error   string `json:"error"`
+	// AssigneeAgentID (internal): penanggung jawab untuk tugas yang BELUM punya, saat masuk
+	// RUNNING. AI Engine memakainya bila supervisor yang mengambil tugas tanpa penanggung
+	// jawab. Diabaikan bila tugas sudah punya penanggung jawab.
+	AssigneeAgentID *string `json:"assignee_agent_id"`
+	// Result (internal): keluaran akhir, hanya untuk transisi ke COMPLETED.
+	Result string `json:"result"`
+	// RunID (internal): run AI Engine yang melaporkan transisi ini. Harus run milik tugas
+	// ini; dicatat di event supaya hasil bisa dilacak ke run-nya.
+	RunID *string `json:"run_id"`
 }
 
 // TransitionTask (internal) memindahkan task ke status apa pun yang sah menurut ADR-004.
@@ -254,6 +263,15 @@ func (s *Service) TransitionTask(ctx context.Context, id string, in TransitionIn
 			return Task{}, invalid("%s maksimal 5000 karakter", field)
 		}
 	}
+	if len([]rune(in.Result)) > 20000 {
+		return Task{}, invalid("result maksimal 20000 karakter")
+	}
+	if in.Result != "" && in.Status != contract.TaskCompleted {
+		return Task{}, invalid("result hanya untuk transisi ke COMPLETED")
+	}
+	if in.RunID != nil && !isUUID(*in.RunID) {
+		return Task{}, invalid("run_id tidak valid")
+	}
 	var out Task
 	var queued *QueuedTask
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -264,6 +282,27 @@ func (s *Service) TransitionTask(ctx context.Context, id string, in TransitionIn
 		t, err := lockTask(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		if in.Status == contract.TaskRunning && t.AssigneeAgentID == nil && in.AssigneeAgentID != nil {
+			if err := mustBelong(ctx, tx, "agents", *in.AssigneeAgentID, ws, "assignee_agent_id"); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_agent_id = $2 WHERE id = $1`, id, *in.AssigneeAgentID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO task_assignments (workspace_id, task_id, agent_id) VALUES ($1, $2, $3)`, ws, id, *in.AssigneeAgentID); err != nil {
+				return err
+			}
+			t.AssigneeAgentID = in.AssigneeAgentID
+		}
+		if in.RunID != nil {
+			var ok bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_runs WHERE id = $1 AND task_id = $2)`, *in.RunID, id).Scan(&ok); err != nil {
+				return err
+			}
+			if !ok {
+				return invalid("run_id bukan run milik tugas ini")
+			}
 		}
 		seq, err := transition(ctx, tx, id, t, in.Status, in)
 		if err != nil {
@@ -298,8 +337,9 @@ func transition(ctx context.Context, tx pgx.Tx, id string, t lockedTask, to stri
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE tasks SET status = $2, updated_at = now(),
-		       completed_at = CASE WHEN $2 = 'COMPLETED' THEN now() ELSE NULL END
-		WHERE id = $1`, id, to); err != nil {
+		       completed_at = CASE WHEN $2 = 'COMPLETED' THEN now() ELSE NULL END,
+		       result = CASE WHEN $2 = 'COMPLETED' THEN NULLIF($3, '') ELSE result END
+		WHERE id = $1`, id, to, in.Result); err != nil {
 		return 0, err
 	}
 
@@ -338,5 +378,6 @@ func transition(ctx context.Context, tx pgx.Tx, id string, t lockedTask, to stri
 		"previous_status":   t.Status,
 		"assignee_agent_id": t.AssigneeAgentID,
 		"reason":            reason,
+		"run_id":            in.RunID,
 	})
 }
