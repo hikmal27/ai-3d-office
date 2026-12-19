@@ -22,7 +22,8 @@ ADR-004 (`TaskStatus`), ADR-006 (dummy avatar / `office_locations`), ADR-008
 | Waktu | ISO-8601 UTC (`2026-12-19T10:00:00Z`) |
 | Id | String opak. Mock memakai prefiks (`ws_`, `agt_`, `tsk_`, `run_`); Go memakai UUID. Klien tidak boleh mengurai id. |
 | Workspace | Endpoint yang tidak membawa id workspace di path memakai query `workspace_id` |
-| Auth | Belum ada di Phase 1. Phase 2: sesi/token dari `POST /api/v1/auth/login`; setiap query dibatasi workspace yang berhak diakses |
+| Auth | Go API: sesi dari `POST /auth/login` (cookie httpOnly `aio_session`); semua rute kecuali `/health` dan `/auth/login` mewajibkan sesi. Mock API tidak punya sesi (lihat §4 Auth) |
+| CSRF | `POST`/`PUT`/`DELETE` wajib `Content-Type: application/json`, selain itu 415 |
 | Cache | Balasan baca `Cache-Control: no-store` |
 
 ### Cara frontend memanggil
@@ -54,11 +55,16 @@ bercabang.
 | 400 | `invalid_json` | Body bukan objek JSON |
 | 400 | `validation_failed` | Field wajib kosong, terlalu panjang, nilai enum tidak dikenal, relasi ke workspace lain |
 | 400 | `workspace_required` | `workspace_id` tidak diisi |
-| 404 | `workspace_not_found`, `task_not_found`, `agent_not_found`, `not_found` | Resource atau route tidak ada |
+| 401 | `unauthenticated` | Tanpa sesi, sesi kedaluwarsa, atau token layanan salah. Frontend menampilkan login |
+| 401 | `invalid_credentials` | Email atau kata sandi salah (tidak dibedakan) |
+| 403 | `forbidden` | Anggota workspace, tetapi perannya kurang (lihat §4 Peran) |
+| 404 | `workspace_not_found`, `task_not_found`, `agent_not_found`, `department_not_found`, `not_found` | Resource tidak ada **atau milik workspace yang bukan milik Anda** (tidak dibedakan) |
 | 405 | `method_not_allowed` | Route ada, metode tidak |
-| 409 | `invalid_transition` | Perpindahan status task di luar ADR-004 |
+| 409 | `invalid_transition` | Perpindahan status task di luar ADR-004, atau RUNNING tanpa penanggung jawab |
 | 409 | `agent_exists` | Nama agent sudah dipakai di workspace |
 | 413 | `payload_too_large` | Body > 1 MB |
+| 415 | `unsupported_media_type` | Permintaan pengubah data tanpa `Content-Type: application/json` |
+| 429 | `too_many_requests` | Login: lebih dari 10 percobaan per IP per 10 menit; header `Retry-After` |
 | 5xx | — | Backend gagal. Saat backend mati, proxy Next membalas 500 teks biasa; klien menampilkannya sebagai "backend tidak merespons" |
 
 ---
@@ -97,8 +103,20 @@ Tabel lengkapnya `TASK_TRANSITIONS` di `apps/web/src/types/contracts.ts`, diuji 
 ### `Workspace`
 
 ```json
-{ "id": "ws_demo", "name": "Demo Workspace", "slug": "demo", "created_at": "…" }
+{ "id": "…", "name": "Demo Workspace", "slug": "demo", "created_at": "…", "role": "owner" }
 ```
+
+`role` adalah peran **pengguna yang meminta** di workspace ini (`owner | admin | member |
+viewer`), supaya UI bisa menyembunyikan aksi yang akan ditolak. Peran ini milik manusia dan
+berbeda dari `Agent.role`.
+
+### `Department`
+
+```json
+{ "id": "…", "workspace_id": "…", "division": "tech", "name": "Developer & Infrastructure" }
+```
+
+Setiap workspace punya tepat empat divisi (ADR-005); hanya `name` yang bisa diubah.
 
 ### `Agent`
 
@@ -199,6 +217,33 @@ menunjuk agent yang tidak ada diperlakukan klien sebagai dummy.
 
 ## 4. Endpoint
 
+### Auth
+
+| Method | Path | Body | Balasan |
+|---|---|---|---|
+| POST | `/auth/login` | `{ email, password }` | `{ user: { id, email, display_name } }` + `Set-Cookie: aio_session` |
+| POST | `/auth/logout` | `{}` | `{ ok: true }`; sesi dicabut di server, cookie dihapus |
+| GET | `/auth/me` | — | `{ user }` |
+
+Cookie: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` di production, berlaku `SESSION_TTL`
+(default 7 hari). Skrip boleh memakai `Authorization: Bearer <token>` dengan nilai cookie
+yang sama. Tidak ada pendaftaran lewat HTTP: pengguna dibuat dengan `api seed` / `api user
+add`.
+
+Mock API tidak punya sesi: `/auth/me` dan `/auth/login` selalu membalas pengguna mock, jadi
+layar login tidak pernah muncul saat memakai mock.
+
+### Peran (RBAC)
+
+| Peran | Boleh |
+|---|---|
+| `viewer` | Semua `GET` di workspace-nya |
+| `member` | + membuat, menjalankan, dan membatalkan tugas; menyimpan posisi avatar |
+| `admin` | + menyetujui tugas, membuat/mengubah agent, mengganti nama kantor dan divisi |
+| `owner` | + mengelola workspace (belum ada endpoint di Phase 2) |
+
+Bukan anggota = 404 (resource tidak terlihat), anggota dengan peran kurang = 403.
+
 ### Workspace & kantor
 
 | Method | Path | Body | Balasan |
@@ -208,7 +253,9 @@ menunjuk agent yang tidak ada diperlakukan klien sebagai dummy.
 | GET | `/office?workspace_id=` | — | `{ workspace_id, name }` |
 | PUT | `/office?workspace_id=` | `{ name }` (1–60) | `{ workspace_id, name }` |
 | PUT | `/office/avatars?workspace_id=` | `{ avatars: [{ slot_id, x, z, level, facing, activity }] }` | `{ saved }` |
-| GET | `/health` | — | `{ status: "ok" }` (kesehatan proses, bukan kantor) |
+| GET | `/workspaces/:id/departments` | — | `{ departments: Department[] }` |
+| PUT | `/departments/:id` | `{ name }` (1–80) | `{ department }` |
+| GET | `/health` | — | `{ status: "ok" \| "degraded" \| "down", database, queue }`; tanpa sesi. 503 bila database mati. `queue`: `ok \| disabled \| error` |
 
 `PUT /office/avatars` dipanggil scene secara berkala (debounced). Slot yang tidak
 dikenal dan slot `anchored` diabaikan, bukan dibuat. Posisi wander **tidak** menaikkan
@@ -241,6 +288,11 @@ menjadi titik awal sebelum berlangganan WebSocket mulai `last_sequence` (ADR-008
 | POST | `/agents` | `{ workspace_id, name, role, division, display_name?, model?, provider?, runtime? }` | `201 { agent }` |
 | PUT | `/agents/:id` | `{ display_name?, model?, provider?, runtime? }` | `{ agent }` |
 
+Agent baru mendapat meja kosong divisinya (lalu meja cadangan menurut `overflow_order`)
+**tanpa memindahkan agent lain**, dan mengambil alih slot avatar dummy di meja itu.
+`desk_index: null` bila semua meja yang boleh dipakai penuh. Pada `PUT`, field yang tidak
+dikirim tidak berubah; `null` mengosongkan (kecuali `display_name`).
+
 ### Task
 
 | Method | Path | Body | Balasan |
@@ -251,6 +303,26 @@ menjadi titik awal sebelum berlangganan WebSocket mulai `last_sequence` (ADR-008
 | POST | `/tasks/:id/execute` | — | `{ task }`: `PENDING → QUEUED`, atau `→ AWAITING_APPROVAL` bila `requires_approval` |
 | POST | `/tasks/:id/approve` | — | `{ task }`: `AWAITING_APPROVAL → QUEUED` |
 | POST | `/tasks/:id/cancel` | `{ reason? }` | `{ task }`: non-terminal `→ CANCELLED` |
+
+Saat tugas masuk `QUEUED`, Go menambahkan pesan ke Redis Stream `aio:tasks:queued`
+(`task_id`, `workspace_id`, `sequence`) **setelah** commit. Database tetap sumber
+kebenaran: bila Redis mati, tugas tetap `QUEUED` dan health menjadi `warn`.
+
+### Internal (AI Engine)
+
+Base path `/internal/v1`, header `Authorization: Bearer <INTERNAL_SERVICE_TOKEN>`. Tanpa
+token terkonfigurasi rutenya tidak ada (404). Tidak pernah diteruskan oleh rewrite Next.
+
+| Method | Path | Body | Balasan |
+|---|---|---|---|
+| GET | `/tasks/:id` | — | `{ task, runs }` |
+| POST | `/tasks/:id/transition` | `{ status, reason?, summary?, error? }` | `{ task }`; transisi apa pun yang sah menurut ADR-004 |
+| PUT | `/agents/:id/status` | `{ status, current_task_id?, peer_agent_id? }` | `{ agent }`; `peer_agent_id` wajib untuk `COMMUNICATING` dan dilarang untuk status lain |
+
+Aturan `agent_runs` pada transisi: masuk `RUNNING` membuka run untuk penanggung jawab (bila
+belum ada; `BLOCKED → RUNNING` melanjutkan run yang sama), `IN_REVIEW`/`COMPLETED` menutupnya
+`SUCCEEDED` dengan `summary`, `FAILED` menutupnya `FAILED` dengan `error`, `CANCELLED`
+menutupnya `CANCELLED`.
 
 ---
 
@@ -288,13 +360,20 @@ diterapkan.
 
 ---
 
-## 6. Catatan untuk implementasi Go (Phase 2)
+## 6. Perbedaan mock API dan Go API
 
-- **Stabilitas meja.** Mock memanggil `assignDesks()` ulang setiap ada agent baru, sehingga
-  agent lama bisa berpindah meja. Go sebaiknya menyimpan `desk_index` dan hanya mengisi
-  meja kosong untuk agent baru.
-- **Status agent.** Mock menurunkan status agent dari task (QA → REVIEWING, assignee task
-  RUNNING → WORKING, dan seterusnya) karena AI Engine belum ada. Di Go, status datang dari
-  AI Engine lewat event (Phase 3–4).
-- **Divisi exec punya satu meja** (meja 9, lantai atas, hanya role `ceo`/`manager`). Agent
-  exec lainnya ditempatkan `assignDesks()` di meja cadangan divisi lain.
+| Hal | Mock (`apps/web/scripts/mock-api.ts`) | Go (`apps/api`) |
+|---|---|---|
+| Data | Memori, hilang saat berhenti | PostgreSQL |
+| Id | `ws_demo`, `agt_qa`, … | UUID |
+| Auth | Tidak ada; selalu pengguna mock | Sesi + RBAC |
+| Meja agent baru | `assignDesks()` ulang: agent lama bisa pindah | Meja kosong saja; agent lama tetap |
+| Status agent | Diturunkan dari tugas (QA → REVIEWING, …), `--simulate` menggerakkannya | Disimpan; diubah AI Engine lewat `/internal/v1` (Phase 3). Seed mengisi status awal yang sesuai tugas contoh |
+| Antrean | Tidak ada | Redis Stream `aio:tasks:queued` |
+
+**Divisi exec punya satu meja** (meja 9, lantai atas, hanya role `ceo`/`manager`). Agent exec
+lainnya duduk di meja cadangan divisi lain (ralat ADR-005).
+
+Daftar status, transisi, role, divisi, dan meja yang dipakai Go dibangkitkan dari
+TypeScript ke `apps/api/internal/contract/contract.json` (`npm run contract:export`) dan
+diperiksa CI (`npm run contract:check`).

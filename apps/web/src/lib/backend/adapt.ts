@@ -122,6 +122,7 @@ export function fromSnapshot(s: OfficeSnapshot) {
   return {
     workspaceId: s.workspace.id,
     workspaceName: s.workspace.name,
+    workspaceRole: s.workspace.role ?? null,
     officeName: s.office.name,
     agents: toOfficeAgents(s.agents),
     tasks: toOfficeTasks(s.tasks, s.agents),

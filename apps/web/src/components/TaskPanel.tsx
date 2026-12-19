@@ -6,7 +6,7 @@ import Collapsible from './Collapsible'
 import { TASK_STATUS_LABEL } from './KanbanColumns'
 import { backend } from '@/lib/backend/client'
 import { toOfficeRuns, toOfficeTasks } from '@/lib/backend/adapt'
-import { canTransitionTask, isTerminalTaskStatus } from '@/types/contracts'
+import { canTransitionTask, isTerminalTaskStatus, roleAtLeast } from '@/types/contracts'
 import type { OfficeRun, OfficeTask } from '@/types/office'
 
 const RUN_LABEL: Record<OfficeRun['status'], string> = {
@@ -28,6 +28,8 @@ export default function TaskPanel() {
   const taskId = useOffice((s) => s.openTaskId)
   const openTask = useOffice((s) => s.openTask)
   const tasks = useOffice((s) => s.tasks)
+  // Tombol yang akan ditolak backend (403) tidak ditawarkan; backend tetap penegaknya.
+  const role = useOffice((s) => s.workspaceRole)
   const agents = useOffice((s) => s.agents)
   const load = useOffice((s) => s.load)
 
@@ -99,9 +101,11 @@ export default function TaskPanel() {
     setBusy(false)
   }
 
-  const canExecute = !!task && task.status === 'PENDING'
-  const canApprove = !!task && canTransitionTask(task.status, 'QUEUED') && task.status === 'AWAITING_APPROVAL'
-  const canCancel = !!task && canTransitionTask(task.status, 'CANCELLED')
+  const canWrite = roleAtLeast(role, 'member')
+  const canExecute = canWrite && !!task && task.status === 'PENDING'
+  const canApprove =
+    roleAtLeast(role, 'admin') && !!task && canTransitionTask(task.status, 'QUEUED') && task.status === 'AWAITING_APPROVAL'
+  const canCancel = canWrite && !!task && canTransitionTask(task.status, 'CANCELLED')
 
   return (
     <aside className="vp-panel left-0">

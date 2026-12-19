@@ -27,3 +27,6 @@ npm-debug.log*
 
 # scratch scripts — type-checked by `next build` if left in the tree
 /apps/web/tmp/
+
+# go
+/apps/api/bin/

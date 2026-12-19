@@ -9,10 +9,11 @@ import TaskPanel from './TaskPanel'
 import NewTaskDialog from './NewTaskDialog'
 import KanbanModal from './KanbanModal'
 import OfficeNameDialog from './OfficeNameDialog'
+import LoginCard from './LoginCard'
 import { TASK_STATUS_LABEL } from './KanbanColumns'
 import { retryNow, startPolling, useOffice } from '@/lib/store'
 import type { OfficeScene } from '@/lib/office/scene'
-import { DIVISION_LABEL, type AgentDivision, type TaskStatus } from '@/types/contracts'
+import { DIVISION_LABEL, roleAtLeast, type AgentDivision, type TaskStatus } from '@/types/contracts'
 
 /**
  * The 3D scene is the only consumer of three.js, which is the bulk of this app's
@@ -52,6 +53,9 @@ export default function OfficeApp() {
   const loading = useOffice((s) => s.loading)
   const officeName = useOffice((s) => s.officeName)
   const workspaceName = useOffice((s) => s.workspaceName)
+  const workspaceRole = useOffice((s) => s.workspaceRole)
+  const user = useOffice((s) => s.user)
+  const logout = useOffice((s) => s.logout)
   const select = useOffice((s) => s.select)
   const selected = useOffice((s) => s.selectedAgent)
 
@@ -125,7 +129,10 @@ export default function OfficeApp() {
   }
 
   const online = connection.state === 'online'
+  const signedOut = connection.state === 'unauthenticated'
   const everOnline = connection.lastOkAt != null
+  const canWrite = roleAtLeast(workspaceRole, 'member')
+  const canAdmin = roleAtLeast(workspaceRole, 'admin')
   // Arsip bukan kemajuan; menghitungnya akan mengecilkan angka rilis.
   const live = tasks.filter((t) => !t.archivedAt)
   const running = live.filter((t) => t.status === 'RUNNING').length
@@ -134,14 +141,16 @@ export default function OfficeApp() {
   const pct = live.length ? Math.round((done / live.length) * 100) : 0
 
   const statusText =
-    connection.state === 'connecting'
+    signedOut
+      ? 'belum masuk'
+      : connection.state === 'connecting'
       ? 'menghubungkan ke backend…'
       : !online && !everOnline
         ? 'backend tidak terhubung'
         : !online
           ? `terputus · data ${ago(now - (connection.lastOkAt ?? now))} lalu`
           : `${agents.length} agent · ${running} jalan${waiting ? ` · ${waiting} menunggu persetujuan` : ''} · ${pct}% selesai`
-  const dot = online ? 'ok' : connection.state === 'connecting' ? 'warn' : 'bad'
+  const dot = online ? 'ok' : connection.state === 'connecting' || signedOut ? 'warn' : 'bad'
 
   return (
     <div ref={rootRef} className="relative h-dvh w-full overflow-hidden bg-[#0f1418]">
@@ -154,7 +163,7 @@ export default function OfficeApp() {
               setEmptySlot({ avatarId, division })
             }}
             onBoard={() => setBoardOpen(true)}
-            onName={() => setNameOpen(true)}
+            onName={() => canAdmin && online && setNameOpen(true)}
           />
         ) : view === 'sprite' ? (
           <SpriteOffice onSelect={select} />
@@ -174,12 +183,25 @@ export default function OfficeApp() {
         </div>
 
         <nav className="vp-topbar-nav flex items-center gap-2" aria-label="Panel">
-          <button className="vp-btn vp-btn-ghost" disabled={!online} onClick={() => setNewTaskOpen(true)}>
+          <button
+            className="vp-btn vp-btn-ghost"
+            disabled={!online || !canWrite}
+            title={canWrite ? undefined : `peran ${workspaceRole} hanya bisa melihat`}
+            onClick={() => setNewTaskOpen(true)}
+          >
             + Tugas
           </button>
-          <button className="vp-btn vp-btn-ghost" onClick={() => setBoardOpen(true)}>
+          <button className="vp-btn vp-btn-ghost" disabled={signedOut} onClick={() => setBoardOpen(true)}>
             Papan ({live.length})
           </button>
+          {user && (
+            <span className="vp-user" title={`${user.email}${workspaceRole ? ` · ${workspaceRole}` : ''}`}>
+              {user.display_name}
+              <button className="vp-btn vp-btn-ghost" onClick={() => void logout()}>
+                Keluar
+              </button>
+            </span>
+          )}
         </nav>
         {/* Saklar tampilan sengaja di luar <nav>: di HP baris tombol bisa digeser ke
             samping, dan pilihan 3D/Kanban/Sprite tidak boleh ikut hilang dari layar. */}
@@ -223,8 +245,8 @@ export default function OfficeApp() {
           </div>
           <div className="vp-kv"><span>divisi</span><b>{DIVISION_LABEL[emptySlot.division]}</b></div>
           <div className="vp-muted">
-            Avatar ini hanya pengisi ruangan, bukan agent, dan tidak pernah bekerja. Mengisi slot
-            dengan agent baru tersedia setelah API agent selesai (Phase 2).
+            Avatar ini hanya pengisi ruangan, bukan agent, dan tidak pernah bekerja. Agent baru
+            mendapat meja kosong otomatis saat dibuat lewat API (POST /api/v1/agents).
           </div>
         </aside>
       )}
@@ -247,7 +269,9 @@ export default function OfficeApp() {
       {nameOpen && <OfficeNameDialog onClose={() => setNameOpen(false)} />}
 
       {/* Error: belum pernah tersambung. Tidak ada data sama sekali; tawarkan coba lagi. */}
-      {!loading && !online && !everOnline && (
+      {signedOut && <LoginCard />}
+
+      {!loading && !online && !signedOut && !everOnline && (
         <div className="vp-banner vp-banner-action" role="alert">
           <b>Backend tidak bisa dihubungi.</b> {connection.error}
           <button className="vp-btn" disabled={retrying} onClick={() => void retry()}>

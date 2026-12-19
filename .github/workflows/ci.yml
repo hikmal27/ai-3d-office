@@ -27,6 +27,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # Go API membaca apps/api/internal/contract/contract.json; file itu harus sama dengan
+      # kontrak TypeScript (status, transisi, meja).
+      - name: Kontrak Go = kontrak TypeScript
+        run: npm run contract:check
+
       - name: Invariant self-test
         run: |
           set +e
@@ -47,6 +52,41 @@ jobs:
         run: npm run build
         env:
           NEXT_PUBLIC_POLL_MS: '4000'
+
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aio
+          POSTGRES_PASSWORD: aio
+          POSTGRES_DB: aio_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aio" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/api/go.mod
+          cache-dependency-path: apps/api/go.sum
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+      - name: Vet
+        run: go vet ./...
+
+      # Unit + integration (migration dari kosong, seed berulang, CRUD, RBAC, isolasi).
+      - name: Test
+        run: go test -count=1 ./...
+        env:
+          TEST_DATABASE_URL: postgres://aio:aio@127.0.0.1:5432/aio_test?sslmode=disable
 
   publish-hygiene:
     runs-on: ubuntu-latest

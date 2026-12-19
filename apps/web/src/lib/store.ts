@@ -3,6 +3,7 @@
 import { create } from 'zustand'
 import type { ArchivedMeeting, Meeting } from '@/types/hermes'
 import type { ConnectionState, OfficeAgent, OfficeTask } from '@/types/office'
+import type { ApiUser, WorkspaceRole } from '@/types/contracts'
 import type { AvatarState } from './office/types'
 import type { Health } from './office/health'
 import type { WorkSignals } from './office/duty'
@@ -27,6 +28,10 @@ const NO_WORK: WorkSignals = { chatLive: [], cron: null, a2a: [] }
 type State = {
   workspaceId: string | null
   workspaceName: string | null
+  /** Peran pengguna di workspace ini; null = backend tidak mengirimnya (mock). */
+  workspaceRole: WorkspaceRole | null
+  /** Pengguna yang masuk; null sebelum terbaca atau saat belum masuk. */
+  user: ApiUser | null
   tasks: OfficeTask[]
   agents: OfficeAgent[]
   /** `last_sequence` snapshot terakhir; dasar dedup event di Phase 5. */
@@ -86,11 +91,40 @@ type State = {
   openTask: (taskId: string | null) => void
   select: (name: string | null) => void
   setNewTaskOpen: (v: boolean) => void
+  /** Masuk; mengembalikan pesan error, atau null bila berhasil. */
+  login: (email: string, password: string) => Promise<string | null>
+  logout: () => Promise<void>
 }
 
 export const useOffice = create<State>((set, get) => {
+  /**
+   * Sesi tidak ada atau kedaluwarsa. Data workspace DIBUANG, berbeda dengan terputus:
+   * data milik sesi sebelumnya tidak boleh tetap terlihat di layar login.
+   */
+  function unauthenticated() {
+    set({
+      loading: false,
+      error: null,
+      user: null,
+      workspaceId: null,
+      workspaceName: null,
+      workspaceRole: null,
+      agents: [],
+      tasks: [],
+      avatars: [],
+      lastSequence: 0,
+      selectedAgent: null,
+      openTaskId: null,
+      peekDesk: null,
+      newTaskOpen: false,
+      connection: { state: 'unauthenticated', lastOkAt: null, error: null, status: 401 },
+      health: { level: 'warn', reasons: ['belum masuk'] },
+    })
+  }
+
   /** Tandai gagal tanpa membuang data terakhir: disconnected ≠ kosong. */
   function fail(error: string, status: number) {
+    if (status === 401) return unauthenticated()
     const { connection } = get()
     set({
       loading: false,
@@ -123,6 +157,8 @@ export const useOffice = create<State>((set, get) => {
   return {
     workspaceId: null,
     workspaceName: null,
+    workspaceRole: null,
+    user: null,
     tasks: [],
     agents: [],
     lastSequence: 0,
@@ -151,6 +187,8 @@ export const useOffice = create<State>((set, get) => {
     work: NO_WORK,
 
     async load() {
+      // Belum masuk: polling berhenti meminta data sampai login() memulai ulang.
+      if (get().connection.state === 'unauthenticated') return
       const workspaceId = await resolveWorkspace()
       if (!workspaceId) return
       const res = await backend.getSnapshot(workspaceId)
@@ -171,6 +209,29 @@ export const useOffice = create<State>((set, get) => {
         error: null,
         connection: { state: 'online', lastOkAt: Date.now(), error: null, status: res.status },
       })
+      if (!get().user) {
+        const me = await backend.me()
+        if (me.ok && me.data) set({ user: me.data.user })
+      }
+    },
+
+    async login(email: string, password: string) {
+      const res = await backend.login({ email, password })
+      if (!res.ok || !res.data) {
+        return res.status === 401 ? 'Email atau kata sandi salah.' : res.error || 'Gagal masuk.'
+      }
+      set({
+        user: res.data.user,
+        loading: true,
+        connection: { state: 'connecting', lastOkAt: null, error: null, status: null },
+      })
+      await get().load()
+      return null
+    },
+
+    async logout() {
+      await backend.logout()
+      unauthenticated()
     },
 
     loadOffice() {

@@ -2,10 +2,16 @@
 
 > **Fork dari [Hermes Virtual Office](https://github.com/JuniorXcoder/hermes-virtual-office)** (MIT).
 > Kantor 3D-nya dipertahankan; runtime Hermes diganti backend sendiri (Go + LangGraph).
-> Status: **Phase 1** — frontend membaca kontrak `/api/v1`, dilayani mock API sampai Go
-> tersedia di Phase 2.
+> Status: **Phase 2** — Go API (`apps/api`) dengan PostgreSQL, login, dan RBAC melayani
+> kontrak `/api/v1`. Mock API tetap tersedia untuk mengembangkan frontend tanpa database.
 
-## Menjalankan (Phase 1)
+## Menjalankan
+
+Dua pilihan backend di alamat yang sama (`API_URL`, default `127.0.0.1:8080`):
+
+- **Go API** (data sungguhan, login): lihat [`apps/api/README.md`](apps/api/README.md) —
+  `make migrate && make seed && make run`, lalu jalankan frontend di bawah.
+- **Mock API** (tanpa database, tanpa login), seperti berikut.
 
 Butuh Node 22. Hermes **tidak** diperlukan. Semua perintah dijalankan di `apps/web`.
 
@@ -33,7 +39,7 @@ Mock API **bukan** backend: data di memori dan tanpa auth.
 ```text
 apps/
   web/          Next.js + Three.js (fork Hermes Virtual Office) — aktif
-  api/          Go + Gin — Phase 2
+  api/          Go + Gin + PostgreSQL + Redis — aktif (Phase 2)
   ai-engine/    Python + LangGraph — Phase 3
 packages/
   contracts/    Kontrak lintas service — sementara di apps/web/src/types/contracts.ts

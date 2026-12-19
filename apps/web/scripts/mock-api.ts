@@ -43,6 +43,8 @@ import {
 import { DESKS, assignDesks, deskSeatWorld } from '../src/lib/office/layout'
 import { dummyRoster } from '../src/lib/office/dummy-roster'
 
+const MOCK_USER = { id: 'usr_mock', email: 'mock@localhost', display_name: 'Pengguna Mock' }
+
 /* --------------------------------------------------------------- options -- */
 
 const args = process.argv.slice(2)
@@ -112,7 +114,7 @@ const SEED_AGENTS: { key: string; display: string; role: AgentRole; division: Ag
 ]
 
 function seed() {
-  const ws: ApiWorkspace = { id: 'ws_demo', name: 'Demo Workspace', slug: 'demo', created_at: now() }
+  const ws: ApiWorkspace = { id: 'ws_demo', name: 'Demo Workspace', slug: 'demo', created_at: now(), role: 'owner' }
   db.workspaces.push(ws)
   db.offices.set(ws.id, { workspace_id: ws.id, name: 'AI 3D Office' })
   db.sequence.set(ws.id, 0)
@@ -448,6 +450,11 @@ type Route = {
 
 const routes: Route[] = [
   { method: 'GET', pattern: /^\/api\/v1\/health$/, handle: () => [200, { status: 'ok', mock: true }] },
+  // Mock tidak punya sesi: semua permintaan dianggap dari satu pengguna mock (owner). Go API
+  // yang sesungguhnya membalas 401 tanpa sesi, dan frontend lalu menampilkan login.
+  { method: 'GET', pattern: /^\/api\/v1\/auth\/me$/, handle: () => [200, { user: MOCK_USER }] },
+  { method: 'POST', pattern: /^\/api\/v1\/auth\/login$/, handle: () => [200, { user: MOCK_USER }] },
+  { method: 'POST', pattern: /^\/api\/v1\/auth\/logout$/, handle: () => [200, { ok: true }] },
   { method: 'GET', pattern: /^\/api\/v1\/workspaces$/, handle: () => [200, { workspaces: db.workspaces }] },
   {
     method: 'GET',
