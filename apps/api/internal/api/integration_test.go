@@ -524,10 +524,14 @@ func TestAPI(t *testing.T) {
 		expect(t, internal.do("POST", "/internal/v1/tasks/"+taskID+"/transition", map[string]any{"status": "BLOCKED"}), 200, "")
 		expect(t, internal.do("POST", "/internal/v1/tasks/"+taskID+"/transition", map[string]any{"status": "RUNNING"}), 200, "")
 		expect(t, internal.do("POST", "/internal/v1/tasks/"+taskID+"/transition", map[string]any{"status": "IN_REVIEW", "summary": "selesai v1"}), 200, "")
-		r = internal.do("POST", "/internal/v1/tasks/"+taskID+"/transition", map[string]any{"status": "COMPLETED"})
+		runID := runs[0].(map[string]any)["id"].(string)
+		// result hanya untuk COMPLETED; run_id harus run milik tugas ini.
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+taskID+"/transition", map[string]any{"status": "RUNNING", "result": "x"}), 400, "validation_failed")
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+taskID+"/transition", map[string]any{"status": "COMPLETED", "run_id": "00000000-0000-0000-0000-000000000000"}), 400, "validation_failed")
+		r = internal.do("POST", "/internal/v1/tasks/"+taskID+"/transition", map[string]any{"status": "COMPLETED", "result": "hasil akhir", "run_id": runID})
 		expect(t, r, 200, "")
-		if r.obj("task")["completed_at"] == nil {
-			t.Fatalf("completed_at kosong: %s", r.raw)
+		if r.obj("task")["completed_at"] == nil || r.obj("task")["result"] != "hasil akhir" {
+			t.Fatalf("completed_at/result kosong: %s", r.raw)
 		}
 		d = member.do("GET", "/api/v1/tasks/"+taskID, nil)
 		runs = d.list("runs")
@@ -535,11 +539,25 @@ func TestAPI(t *testing.T) {
 			t.Fatalf("BLOCKED → RUNNING melanjutkan run yang sama, IN_REVIEW menutupnya: %s", d.raw)
 		}
 
-		// Task tanpa penanggung jawab tidak bisa RUNNING.
+		// Task tanpa penanggung jawab tidak bisa RUNNING, kecuali AI Engine menunjuk satu.
 		r = member.do("POST", "/api/v1/tasks", map[string]any{"workspace_id": demoWS, "title": "tanpa assignee"})
 		lone := r.obj("task")["id"].(string)
 		member.do("POST", "/api/v1/tasks/"+lone+"/execute", nil)
 		expect(t, internal.do("POST", "/internal/v1/tasks/"+lone+"/transition", map[string]any{"status": "RUNNING"}), 409, "invalid_transition")
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+lone+"/transition", map[string]any{"status": "RUNNING", "assignee_agent_id": otherAgent}), 400, "validation_failed")
+		r = internal.do("POST", "/internal/v1/tasks/"+lone+"/transition", map[string]any{"status": "RUNNING", "assignee_agent_id": qa})
+		expect(t, r, 200, "")
+		if r.obj("task")["assignee_agent_id"] != qa {
+			t.Fatalf("assignee harus diisi saat RUNNING: %s", r.raw)
+		}
+
+		// Daftar agent untuk AI Engine.
+		r = internal.do("GET", "/internal/v1/workspaces/"+demoWS+"/agents", nil)
+		expect(t, r, 200, "")
+		if len(r.list("agents")) < 7 {
+			t.Fatalf("agent internal: %s", r.raw)
+		}
+		expect(t, internal.do("GET", "/internal/v1/workspaces/00000000-0000-0000-0000-000000000000/agents", nil), 404, "workspace_not_found")
 	})
 
 	t.Run("event log berurutan", func(t *testing.T) {

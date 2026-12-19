@@ -196,6 +196,7 @@ export default function TaskPanel() {
             )}
             {note && <div className="vp-note">{note}</div>}
 
+            {task.result && <Collapsible label="Hasil" text={task.result} defaultOpen />}
             {task.body && <Collapsible label="Uraian" text={task.body} />}
 
             <div className="vp-sub">RIWAYAT RUN ({runs.length})</div>

@@ -31,6 +31,21 @@ func (s *Service) ListAgents(ctx context.Context, a Actor, workspaceID string) (
 	return listAgents(ctx, s.pool, workspaceID)
 }
 
+// ListAgentsInternal untuk AI Engine: agent satu workspace tanpa actor (token layanan).
+func (s *Service) ListAgentsInternal(ctx context.Context, workspaceID string) ([]Agent, error) {
+	if !isUUID(workspaceID) {
+		return nil, newErr(http.StatusNotFound, "workspace_not_found", "workspace tidak ditemukan")
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = $1)`, workspaceID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, newErr(http.StatusNotFound, "workspace_not_found", "workspace tidak ditemukan")
+	}
+	return listAgents(ctx, s.pool, workspaceID)
+}
+
 type CreateAgentInput struct {
 	WorkspaceID string  `json:"workspace_id"`
 	Name        string  `json:"name"`

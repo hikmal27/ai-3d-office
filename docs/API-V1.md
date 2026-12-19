@@ -164,9 +164,13 @@ Setiap workspace punya tepat empat divisi (ADR-005); hanya `name` yang bisa diub
   "created_at": "…",
   "updated_at": "…",
   "completed_at": null,
-  "archived_at": null
+  "archived_at": null,
+  "result": null
 }
 ```
+
+`result` berisi keluaran akhir AI Engine, diisi saat tugas `COMPLETED` (maks. 20.000
+karakter). Ringkasan per run tetap di `AgentRun.summary`.
 
 ### `AgentRun`
 
@@ -315,14 +319,23 @@ token terkonfigurasi rutenya tidak ada (404). Tidak pernah diteruskan oleh rewri
 
 | Method | Path | Body | Balasan |
 |---|---|---|---|
+| GET | `/workspaces/:id/agents` | — | `{ agents }`; dipakai AI Engine memetakan specialist ke agent dan modelnya |
 | GET | `/tasks/:id` | — | `{ task, runs }` |
-| POST | `/tasks/:id/transition` | `{ status, reason?, summary?, error? }` | `{ task }`; transisi apa pun yang sah menurut ADR-004 |
+| POST | `/tasks/:id/transition` | `{ status, reason?, summary?, error?, result?, run_id?, assignee_agent_id? }` | `{ task }`; transisi apa pun yang sah menurut ADR-004 |
 | PUT | `/agents/:id/status` | `{ status, current_task_id?, peer_agent_id? }` | `{ agent }`; `peer_agent_id` wajib untuk `COMMUNICATING` dan dilarang untuk status lain |
 
 Aturan `agent_runs` pada transisi: masuk `RUNNING` membuka run untuk penanggung jawab (bila
 belum ada; `BLOCKED → RUNNING` melanjutkan run yang sama), `IN_REVIEW`/`COMPLETED` menutupnya
 `SUCCEEDED` dengan `summary`, `FAILED` menutupnya `FAILED` dengan `error`, `CANCELLED`
 menutupnya `CANCELLED`.
+
+Field tambahan transisi (Phase 3):
+
+- `result`: keluaran akhir, **hanya** untuk transisi ke `COMPLETED` (selain itu 400).
+- `run_id`: run AI Engine yang melapor; harus run milik tugas itu (400 bila bukan). Dicatat
+  di payload event `task.status_changed` supaya hasil bisa dilacak ke run-nya.
+- `assignee_agent_id`: untuk tugas tanpa penanggung jawab yang masuk `RUNNING`; AI Engine
+  menunjuk supervisor. Diabaikan bila tugas sudah punya penanggung jawab.
 
 ---
 
@@ -368,7 +381,7 @@ diterapkan.
 | Id | `ws_demo`, `agt_qa`, … | UUID |
 | Auth | Tidak ada; selalu pengguna mock | Sesi + RBAC |
 | Meja agent baru | `assignDesks()` ulang: agent lama bisa pindah | Meja kosong saja; agent lama tetap |
-| Status agent | Diturunkan dari tugas (QA → REVIEWING, …), `--simulate` menggerakkannya | Disimpan; diubah AI Engine lewat `/internal/v1` (Phase 3). Seed mengisi status awal yang sesuai tugas contoh |
+| Status agent | Diturunkan dari tugas (QA → REVIEWING, …), `--simulate` menggerakkannya | Disimpan; diubah AI Engine lewat `/internal/v1` saat mengerjakan tugas. Seed mengisi status awal yang sesuai tugas contoh |
 | Antrean | Tidak ada | Redis Stream `aio:tasks:queued` |
 
 **Divisi exec punya satu meja** (meja 9, lantai atas, hanya role `ceo`/`manager`). Agent exec

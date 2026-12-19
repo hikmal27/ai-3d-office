@@ -54,6 +54,8 @@ type Task struct {
 	UpdatedAt        Time     `json:"updated_at"`
 	CompletedAt      *Time    `json:"completed_at"`
 	ArchivedAt       *Time    `json:"archived_at"`
+	// Result: keluaran akhir dari AI Engine, diisi saat COMPLETED.
+	Result *string `json:"result"`
 }
 
 type AgentRun struct {
@@ -128,13 +130,15 @@ const taskSelect = `
 	SELECT t.id, t.workspace_id, t.title, t.description, t.status, t.priority, t.assignee_agent_id,
 	       COALESCE((SELECT array_agg(td.parent_task_id::text ORDER BY td.parent_task_id)
 	                 FROM task_dependencies td WHERE td.task_id = t.id), '{}'::text[]),
-	       t.requires_approval, t.created_at, t.updated_at, t.completed_at, t.archived_at
+	       t.requires_approval, t.created_at, t.updated_at, t.completed_at, t.archived_at,
+	       t.result
 	FROM tasks t`
 
 func scanTask(r pgx.Row) (Task, error) {
 	var t Task
 	err := r.Scan(&t.ID, &t.WorkspaceID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeAgentID,
-		&t.ParentTaskIDs, &t.RequiresApproval, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.ArchivedAt)
+		&t.ParentTaskIDs, &t.RequiresApproval, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.ArchivedAt,
+		&t.Result)
 	if t.ParentTaskIDs == nil {
 		t.ParentTaskIDs = []string{}
 	}
