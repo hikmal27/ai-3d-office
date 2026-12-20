@@ -8,6 +8,10 @@ type QueuedTask struct {
 	TaskID      string
 	WorkspaceID string
 	Sequence    int64
+	// Kind: "queued" (masuk antrean), "resume" (persetujuan langkah diputuskan),
+	// "reconcile" (dikirim ulang reconciler). AI Engine memperlakukan semuanya sama: klaim
+	// tugas, lalu Go yang memutuskan apakah ada yang perlu dikerjakan.
+	Kind string
 }
 
 // Queue adalah producer antrean (Redis Streams). Database tetap sumber kebenaran: bila
@@ -31,7 +35,15 @@ func (s *Service) publishQueued(ctx context.Context, t QueuedTask) {
 	if !s.queue.Enabled() {
 		return
 	}
-	if err := s.queue.PublishQueued(context.WithoutCancel(ctx), t); err != nil {
-		s.log.Warn("publish antrean gagal; task tetap QUEUED di database", "task_id", t.TaskID, "err", err)
+	if t.Kind == "" {
+		t.Kind = "queued"
+	}
+	ctx = context.WithoutCancel(ctx)
+	if err := s.queue.PublishQueued(ctx, t); err != nil {
+		s.log.Warn("publish antrean gagal; reconciler akan mengirim ulang", "task_id", t.TaskID, "err", err)
+		return
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE tasks SET dispatched_at = now() WHERE id = $1`, t.TaskID); err != nil {
+		s.log.Warn("dispatched_at gagal dicatat", "task_id", t.TaskID, "err", err)
 	}
 }

@@ -55,7 +55,11 @@ type Task struct {
 	CompletedAt      *Time    `json:"completed_at"`
 	ArchivedAt       *Time    `json:"archived_at"`
 	// Result: keluaran akhir dari AI Engine, diisi saat COMPLETED.
-	Result *string `json:"result"`
+	Result          *string `json:"result"`
+	ProgressPercent *int16  `json:"progress_percent"`
+	ProgressMessage *string `json:"progress_message"`
+	Attempts        int     `json:"attempts"`
+	RetryOfTaskID   *string `json:"retry_of_task_id"`
 }
 
 type AgentRun struct {
@@ -67,11 +71,16 @@ type AgentRun struct {
 	Error      *string `json:"error"`
 	StartedAt  Time    `json:"started_at"`
 	FinishedAt *Time   `json:"finished_at"`
+	Attempt    int     `json:"attempt"`
+	WorkerID   *string `json:"worker_id"`
 }
 
 type TaskDetail struct {
-	Task Task       `json:"task"`
-	Runs []AgentRun `json:"runs"`
+	Task             Task              `json:"task"`
+	Runs             []AgentRun        `json:"runs"`
+	ApprovalRequests []ApprovalRequest `json:"approval_requests"`
+	Artifacts        []Artifact        `json:"artifacts"`
+	Messages         []Message         `json:"messages"`
 }
 
 type Office struct {
@@ -131,14 +140,14 @@ const taskSelect = `
 	       COALESCE((SELECT array_agg(td.parent_task_id::text ORDER BY td.parent_task_id)
 	                 FROM task_dependencies td WHERE td.task_id = t.id), '{}'::text[]),
 	       t.requires_approval, t.created_at, t.updated_at, t.completed_at, t.archived_at,
-	       t.result
+	       t.result, t.progress_percent, t.progress_message, t.attempts, t.retry_of_task_id
 	FROM tasks t`
 
 func scanTask(r pgx.Row) (Task, error) {
 	var t Task
 	err := r.Scan(&t.ID, &t.WorkspaceID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeAgentID,
 		&t.ParentTaskIDs, &t.RequiresApproval, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.ArchivedAt,
-		&t.Result)
+		&t.Result, &t.ProgressPercent, &t.ProgressMessage, &t.Attempts, &t.RetryOfTaskID)
 	if t.ParentTaskIDs == nil {
 		t.ParentTaskIDs = []string{}
 	}
@@ -146,11 +155,11 @@ func scanTask(r pgx.Row) (Task, error) {
 }
 
 const runSelect = `
-	SELECT id, task_id, agent_id, status, summary, error, started_at, finished_at FROM agent_runs`
+	SELECT id, task_id, agent_id, status, summary, error, started_at, finished_at, attempt, worker_id FROM agent_runs`
 
 func scanRun(r pgx.Row) (AgentRun, error) {
 	var x AgentRun
-	err := r.Scan(&x.ID, &x.TaskID, &x.AgentID, &x.Status, &x.Summary, &x.Error, &x.StartedAt, &x.FinishedAt)
+	err := r.Scan(&x.ID, &x.TaskID, &x.AgentID, &x.Status, &x.Summary, &x.Error, &x.StartedAt, &x.FinishedAt, &x.Attempt, &x.WorkerID)
 	return x, err
 }
 

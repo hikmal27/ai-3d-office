@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -59,6 +60,10 @@ func NewRouter(svc *service.Service, cfg config.Config, log *slog.Logger) *gin.E
 	authed.POST("/tasks/:id/execute", h.executeTask)
 	authed.POST("/tasks/:id/approve", h.approveTask)
 	authed.POST("/tasks/:id/cancel", h.cancelTask)
+	authed.POST("/tasks/:id/retry", h.retryTask)
+	authed.POST("/approval-requests/:id/decide", h.decideApproval)
+	authed.GET("/artifacts/:id", h.getArtifact)
+	authed.GET("/workspaces/:id/events", h.listEvents)
 	authed.GET("/office", h.getOffice)
 	authed.PUT("/office", h.updateOffice)
 	authed.PUT("/office/avatars", h.saveAvatars)
@@ -71,6 +76,13 @@ func NewRouter(svc *service.Service, cfg config.Config, log *slog.Logger) *gin.E
 		in.GET("/tasks/:id", h.internalGetTask)
 		in.POST("/tasks/:id/transition", h.internalTransition)
 		in.PUT("/agents/:id/status", h.internalAgentStatus)
+		in.POST("/agents/:id/messages", h.internalAgentMessage)
+		in.POST("/tasks/:id/claim", h.internalClaim)
+		in.POST("/tasks/:id/heartbeat", h.internalHeartbeat)
+		in.POST("/tasks/:id/release", h.internalRelease)
+		in.POST("/tasks/:id/progress", h.internalProgress)
+		in.POST("/tasks/:id/approval-requests", h.internalRequestApproval)
+		in.POST("/tasks/:id/artifacts", h.internalArtifact)
 	}
 	return r
 }
@@ -297,4 +309,122 @@ func (h *handlers) internalAgentStatus(c *gin.Context) {
 	}
 	v, err := h.svc.SetAgentStatus(c, c.Param("id"), in)
 	respond(h, c, http.StatusOK, func(v service.Agent) any { return gin.H{"agent": v} }, v, err)
+}
+
+// ---------------------------------------------------------------- Phase 4 --
+
+func (h *handlers) retryTask(c *gin.Context) {
+	if !bindJSON(c, &struct{}{}) {
+		return
+	}
+	v, err := h.svc.RetryTask(c, actor(c), c.Param("id"))
+	respond(h, c, http.StatusCreated, taskResult, v, err)
+}
+
+func (h *handlers) decideApproval(c *gin.Context) {
+	var in service.DecideApprovalInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	v, err := h.svc.DecideApproval(c, actor(c), c.Param("id"), in)
+	respond(h, c, http.StatusOK, func(v service.ApprovalRequest) any { return gin.H{"approval_request": v} }, v, err)
+}
+
+func (h *handlers) getArtifact(c *gin.Context) {
+	v, err := h.svc.GetArtifact(c, actor(c), c.Param("id"))
+	respond(h, c, http.StatusOK, func(v service.Artifact) any { return gin.H{"artifact": v} }, v, err)
+}
+
+func (h *handlers) listEvents(c *gin.Context) {
+	q := service.EventQuery{TaskID: c.Query("task_id"), Type: c.Query("type")}
+	if v := c.Query("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			fail(c, http.StatusBadRequest, "validation_failed", "after harus bilangan bulat >= 0")
+			return
+		}
+		q.After = n
+	}
+	if v := c.Query("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 500 {
+			fail(c, http.StatusBadRequest, "validation_failed", "limit harus 1–500")
+			return
+		}
+		q.Limit = n
+	}
+	events, last, err := h.svc.ListEvents(c, actor(c), c.Param("id"), q)
+	if err != nil {
+		writeErr(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"events": events, "last_sequence": last})
+}
+
+func (h *handlers) internalAgentMessage(c *gin.Context) {
+	var in service.AgentMessageInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	v, err := h.svc.PostAgentMessage(c, c.Param("id"), in)
+	respond(h, c, http.StatusCreated, func(v service.Message) any { return gin.H{"message": v} }, v, err)
+}
+
+func (h *handlers) internalClaim(c *gin.Context) {
+	var in service.ClaimInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	v, err := h.svc.ClaimTask(c, c.Param("id"), in)
+	respond(h, c, http.StatusOK, raw[service.ClaimResult], v, err)
+}
+
+func (h *handlers) internalHeartbeat(c *gin.Context) {
+	var in service.HeartbeatInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	v, err := h.svc.HeartbeatTask(c, c.Param("id"), in)
+	respond(h, c, http.StatusOK, raw[service.HeartbeatResult], v, err)
+}
+
+func (h *handlers) internalRelease(c *gin.Context) {
+	var in struct {
+		WorkerID string `json:"worker_id"`
+	}
+	if !bindJSON(c, &in) {
+		return
+	}
+	if err := h.svc.ReleaseTask(c, c.Param("id"), in.WorkerID); err != nil {
+		writeErr(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"released": true})
+}
+
+func (h *handlers) internalProgress(c *gin.Context) {
+	var in service.ProgressInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	v, err := h.svc.ReportProgress(c, c.Param("id"), in)
+	respond(h, c, http.StatusOK, taskResult, v, err)
+}
+
+func (h *handlers) internalRequestApproval(c *gin.Context) {
+	var in service.RequestApprovalInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	v, err := h.svc.RequestApproval(c, c.Param("id"), in)
+	respond(h, c, http.StatusOK, func(v []service.ApprovalRequest) any { return gin.H{"approval_requests": v} }, v, err)
+}
+
+func (h *handlers) internalArtifact(c *gin.Context) {
+	var in service.ArtifactInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	v, err := h.svc.SaveArtifact(c, c.Param("id"), in)
+	respond(h, c, http.StatusOK, func(v service.Artifact) any { return gin.H{"artifact": v} }, v, err)
 }

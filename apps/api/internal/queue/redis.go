@@ -46,6 +46,7 @@ func (r *Redis) PublishQueued(ctx context.Context, t service.QueuedTask) error {
 			"task_id":      t.TaskID,
 			"workspace_id": t.WorkspaceID,
 			"sequence":     strconv.FormatInt(t.Sequence, 10),
+			"kind":         t.Kind,
 		},
 	}).Err()
 }

@@ -130,6 +130,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		IdleTimeout:       120 * time.Second,
 	}
 	go purgeSessions(ctx, svc, log)
+	go reconcile(ctx, svc, log)
 
 	errc := make(chan error, 1)
 	go func() {
@@ -196,6 +197,24 @@ func purgeSessions(ctx context.Context, svc *service.Service, log *slog.Logger) 
 				log.Warn("pembersihan sesi gagal", "err", err)
 			} else if n > 0 {
 				log.Info("sesi kedaluwarsa dihapus", "n", n)
+			}
+		}
+	}
+}
+
+// reconcile mengirim ulang tugas yang tersangkut tanpa pesan antrean (lihat Service.Reconcile).
+func reconcile(ctx context.Context, svc *service.Service, log *slog.Logger) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if n, err := svc.Reconcile(ctx); err != nil {
+				log.Warn("reconciler antrean gagal", "err", err)
+			} else if n > 0 {
+				log.Info("tugas dikirim ulang ke antrean", "n", n)
 			}
 		}
 	}

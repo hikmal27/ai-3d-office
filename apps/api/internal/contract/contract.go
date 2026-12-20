@@ -64,6 +64,7 @@ type document struct {
 	TaskStatuses          []string            `json:"task_statuses"`
 	TerminalTaskStatuses  []string            `json:"terminal_task_statuses"`
 	TaskTransitions       map[string][]string `json:"task_transitions"`
+	EventTypes            []string            `json:"event_types"`
 	Office                struct {
 		CeoRoomRoles  []string `json:"ceo_room_roles"`
 		OverflowOrder []string `json:"overflow_order"`
@@ -119,6 +120,9 @@ func IsDivision(s string) bool    { return slices.Contains(doc.AgentDivisions, s
 func IsRole(s string) bool        { return slices.Contains(doc.AgentRoles, s) }
 func IsAgentStatus(s string) bool { return slices.Contains(doc.AgentStatuses, s) }
 func IsTaskStatus(s string) bool  { return slices.Contains(doc.TaskStatuses, s) }
+
+// IsEventType: tipe event agent_events harus terdaftar di kontrak (EVENT_TYPES di TypeScript).
+func IsEventType(s string) bool { return slices.Contains(doc.EventTypes, s) }
 
 // AgentStatusNeedsPeer: status yang wajib membawa peer_agent_id (ADR-003).
 func AgentStatusNeedsPeer(s string) bool { return slices.Contains(doc.AgentStatusesWithPeer, s) }

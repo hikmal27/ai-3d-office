@@ -58,6 +58,18 @@ func (q *fakeQueue) PublishQueued(_ context.Context, t service.QueuedTask) error
 	q.sent = append(q.sent, t)
 	return nil
 }
+func (q *fakeQueue) count(taskID, kind string) int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	n := 0
+	for _, t := range q.sent {
+		if t.TaskID == taskID && (kind == "" || t.Kind == kind) {
+			n++
+		}
+	}
+	return n
+}
+
 func (q *fakeQueue) has(taskID string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -558,6 +570,223 @@ func TestAPI(t *testing.T) {
 			t.Fatalf("agent internal: %s", r.raw)
 		}
 		expect(t, internal.do("GET", "/internal/v1/workspaces/00000000-0000-0000-0000-000000000000/agents", nil), 404, "workspace_not_found")
+	})
+
+	t.Run("phase 4: klaim, lease, persetujuan, artifact, retry, event", func(t *testing.T) {
+		agents := admin.do("GET", "/api/v1/workspaces/"+demoWS+"/agents", nil).list("agents")
+		sup, research := agentID(agents, "supervisor"), agentID(agents, "research")
+		otherAgent := agentID(out.do("GET", "/api/v1/workspaces/"+otherWS+"/agents", nil).list("agents"), "luar")
+		newQueued := func(title string) string {
+			r := member.do("POST", "/api/v1/tasks", map[string]any{"workspace_id": demoWS, "title": title})
+			id := r.obj("task")["id"].(string)
+			expect(t, member.do("POST", "/api/v1/tasks/"+id+"/execute", nil), 200, "")
+			return id
+		}
+		claim := func(id, worker string) resp {
+			return internal.do("POST", "/internal/v1/tasks/"+id+"/claim", map[string]any{"worker_id": worker, "lease_seconds": 60, "assignee_agent_id": sup})
+		}
+
+		// --- klaim: hanya satu worker yang menang, pesan ganda aman ---
+		id := newQueued("phase4 klaim")
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+id+"/claim", map[string]any{"worker_id": "w1", "lease_seconds": 1}), 400, "validation_failed")
+		r := claim(id, "w1")
+		expect(t, r, 200, "")
+		if r.body["claimed"] != true || r.body["mode"] != "start" || r.body["attempt"] != float64(1) || r.body["run_id"] == nil {
+			t.Fatalf("klaim pertama: %s", r.raw)
+		}
+		runID := r.body["run_id"].(string)
+		if r.obj("task")["assignee_agent_id"] != sup || r.obj("task")["status"] != "RUNNING" {
+			t.Fatalf("klaim harus RUNNING dengan supervisor: %s", r.raw)
+		}
+		r = claim(id, "w2")
+		if r.body["claimed"] != false || r.body["reason"] != "sedang dikerjakan worker lain" {
+			t.Fatalf("worker kedua tidak boleh menang: %s", r.raw)
+		}
+		// Pesan ganda di worker yang sama: tidak boleh dikerjakan dua kali selama lease hidup.
+		r = claim(id, "w1")
+		if r.body["claimed"] != false || r.body["reason"] != "sedang dikerjakan worker ini" {
+			t.Fatalf("pemilik lease tidak boleh mengklaim ulang: %s", r.raw)
+		}
+
+		// --- lease kedaluwarsa: worker lain boleh mengambil alih ---
+		if _, err := e.pool.Exec(ctx, `UPDATE tasks SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		r = claim(id, "w2")
+		if r.body["claimed"] != true || r.body["mode"] != "recover" || r.body["run_id"] != runID || r.body["attempt"] != float64(2) {
+			t.Fatalf("lease kedaluwarsa harus bisa diambil alih (run sama, percobaan ke-2): %s", r.raw)
+		}
+		hb := internal.do("POST", "/internal/v1/tasks/"+id+"/heartbeat", map[string]any{"worker_id": "w1", "lease_seconds": 60})
+		if hb.body["lease_ok"] != false {
+			t.Fatalf("worker lama harus tahu lease-nya hilang: %s", hb.raw)
+		}
+		hb = internal.do("POST", "/internal/v1/tasks/"+id+"/heartbeat", map[string]any{"worker_id": "w2", "lease_seconds": 60})
+		if hb.body["lease_ok"] != true || hb.body["cancel"] != false {
+			t.Fatalf("heartbeat pemilik: %s", hb.raw)
+		}
+		d := admin.do("GET", "/api/v1/tasks/"+id, nil)
+		if run := d.list("runs")[0].(map[string]any); run["worker_id"] != "w2" || run["attempt"] != float64(2) {
+			t.Fatalf("run mencatat worker & percobaan: %s", d.raw)
+		}
+
+		// --- progress ---
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+id+"/progress", map[string]any{"percent": 101, "message": "x"}), 400, "validation_failed")
+		r = internal.do("POST", "/internal/v1/tasks/"+id+"/progress", map[string]any{"percent": 40, "message": "2/5 langkah selesai", "agent_id": research})
+		expect(t, r, 200, "")
+		if r.obj("task")["progress_percent"] != float64(40) || r.obj("task")["progress_message"] != "2/5 langkah selesai" {
+			t.Fatalf("progress: %s", r.raw)
+		}
+
+		// --- pesan antar-agent ---
+		expect(t, internal.do("POST", "/internal/v1/agents/"+research+"/messages", map[string]any{"task_id": id, "to_agent_id": otherAgent, "content": "x"}), 400, "validation_failed")
+		expect(t, internal.do("POST", "/internal/v1/agents/"+research+"/messages", map[string]any{"task_id": id, "to_agent_id": sup, "content": "hasil riset siap"}), 201, "")
+		expect(t, internal.do("POST", "/internal/v1/agents/"+sup+"/messages", map[string]any{"task_id": id, "content": "terima kasih"}), 201, "")
+
+		// --- artifact: disimpan ulang dengan nama sama memperbarui, bukan menggandakan ---
+		art := map[string]any{"kind": "subtask", "name": "s1 — Riset", "mime_type": "text/markdown", "content": "# v1", "run_id": runID}
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+id+"/artifacts", art), 200, "")
+		art["content"] = "# v2"
+		r = internal.do("POST", "/internal/v1/tasks/"+id+"/artifacts", art)
+		expect(t, r, 200, "")
+		artID := r.obj("artifact")["id"].(string)
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+id+"/artifacts", map[string]any{"kind": "x", "name": "y", "content": "z", "run_id": "00000000-0000-0000-0000-000000000000"}), 400, "validation_failed")
+
+		// --- persetujuan langkah: RUNNING → BLOCKED, admin memutuskan, lalu resume ---
+		steps := map[string]any{"steps": []map[string]any{{"key": "s2", "title": "Beli iklan", "agent_id": research}, {"key": "s3", "title": "Email klien"}}, "reason": "butuh persetujuan", "run_id": runID}
+		r = internal.do("POST", "/internal/v1/tasks/"+id+"/approval-requests", steps)
+		expect(t, r, 200, "")
+		reqs := r.list("approval_requests")
+		if len(reqs) != 2 {
+			t.Fatalf("permintaan persetujuan: %s", r.raw)
+		}
+		// Diulang (mis. setelah retry): tidak menggandakan.
+		if r = internal.do("POST", "/internal/v1/tasks/"+id+"/approval-requests", steps); len(r.list("approval_requests")) != 2 {
+			t.Fatalf("permintaan ganda: %s", r.raw)
+		}
+		d = member.do("GET", "/api/v1/tasks/"+id, nil)
+		if d.obj("task")["status"] != "BLOCKED" || d.obj("task")["lease_owner"] != nil {
+			t.Fatalf("harus BLOCKED: %s", d.raw)
+		}
+		if c := claim(id, "w3"); c.body["claimed"] != false || c.body["reason"] != "menunggu persetujuan" {
+			t.Fatalf("belum diputuskan → tidak bisa diklaim: %s", c.raw)
+		}
+		req1, req2 := reqs[0].(map[string]any)["id"].(string), reqs[1].(map[string]any)["id"].(string)
+		expect(t, member.do("POST", "/api/v1/approval-requests/"+req1+"/decide", map[string]any{"decision": "approved"}), 403, "forbidden")
+		expect(t, out.do("POST", "/api/v1/approval-requests/"+req1+"/decide", map[string]any{"decision": "approved"}), 404, "approval_not_found")
+		expect(t, admin.do("POST", "/api/v1/approval-requests/"+req1+"/decide", map[string]any{"decision": "mungkin"}), 400, "validation_failed")
+		expect(t, admin.do("POST", "/api/v1/approval-requests/"+req1+"/decide", map[string]any{"decision": "approved"}), 200, "")
+		expect(t, admin.do("POST", "/api/v1/approval-requests/"+req1+"/decide", map[string]any{"decision": "rejected"}), 409, "already_decided")
+		if e.queue.count(id, "resume") != 0 {
+			t.Fatal("resume dikirim sebelum semua langkah diputuskan")
+		}
+		expect(t, admin.do("POST", "/api/v1/approval-requests/"+req2+"/decide", map[string]any{"decision": "rejected", "note": "jangan"}), 200, "")
+		if e.queue.count(id, "resume") != 1 {
+			t.Fatal("resume harus dikirim setelah langkah terakhir diputuskan")
+		}
+		r = claim(id, "w3")
+		dec, _ := r.body["decisions"].(map[string]any)
+		if r.body["claimed"] != true || r.body["mode"] != "resume" || dec["s2"] != true || dec["s3"] != false || r.body["run_id"] != runID {
+			t.Fatalf("resume membawa keputusan dan run yang sama: %s", r.raw)
+		}
+
+		// --- selesai; detail berisi artifact, pesan, persetujuan; isi artifact terpisah ---
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+id+"/transition", map[string]any{"status": "IN_REVIEW", "summary": "oke", "run_id": runID}), 200, "")
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+id+"/transition", map[string]any{"status": "COMPLETED", "result": "final", "run_id": runID}), 200, "")
+		d = viewer.do("GET", "/api/v1/tasks/"+id, nil)
+		if d.obj("task")["progress_percent"] != float64(100) || len(d.list("artifacts")) != 1 || len(d.list("messages")) != 2 || len(d.list("approval_requests")) != 2 {
+			t.Fatalf("detail tugas selesai: %s", d.raw)
+		}
+		if _, has := d.list("artifacts")[0].(map[string]any)["content"]; has {
+			t.Fatal("daftar artifact tidak boleh membawa isi")
+		}
+		a := viewer.do("GET", "/api/v1/artifacts/"+artID, nil)
+		if a.obj("artifact")["content"] != "# v2" {
+			t.Fatalf("isi artifact: %s", a.raw)
+		}
+		expect(t, out.do("GET", "/api/v1/artifacts/"+artID, nil), 404, "artifact_not_found")
+		if c := claim(id, "w1"); c.body["claimed"] != false {
+			t.Fatalf("tugas selesai tidak bisa diklaim: %s", c.raw)
+		}
+		hb = internal.do("POST", "/internal/v1/tasks/"+id+"/heartbeat", map[string]any{"worker_id": "w3", "lease_seconds": 60})
+		if hb.body["cancel"] != true {
+			t.Fatalf("heartbeat tugas selesai harus memberi sinyal berhenti: %s", hb.raw)
+		}
+
+		// --- pembatalan terlihat lewat heartbeat (cooperative stop) ---
+		id2 := newQueued("phase4 batal")
+		claim(id2, "w1")
+		expect(t, member.do("POST", "/api/v1/tasks/"+id2+"/cancel", map[string]any{}), 200, "")
+		if hb = internal.do("POST", "/internal/v1/tasks/"+id2+"/heartbeat", map[string]any{"worker_id": "w1", "lease_seconds": 60}); hb.body["cancel"] != true {
+			t.Fatalf("batal: %s", hb.raw)
+		}
+
+		// --- retry: tugas FAILED tidak dihidupkan, dibuat tugas baru yang langsung antre ---
+		id3 := newQueued("phase4 gagal")
+		claim(id3, "w1")
+		expect(t, member.do("POST", "/api/v1/tasks/"+id+"/retry", map[string]any{}), 409, "invalid_transition")
+		expect(t, internal.do("POST", "/internal/v1/tasks/"+id3+"/transition", map[string]any{"status": "FAILED", "error": "rate limit"}), 200, "")
+		expect(t, viewer.do("POST", "/api/v1/tasks/"+id3+"/retry", map[string]any{}), 403, "forbidden")
+		r = member.do("POST", "/api/v1/tasks/"+id3+"/retry", map[string]any{})
+		expect(t, r, 201, "")
+		nt := r.obj("task")
+		if nt["retry_of_task_id"] != id3 || nt["status"] != "QUEUED" || nt["title"] != "phase4 gagal" || !e.queue.has(nt["id"].(string)) {
+			t.Fatalf("retry: %s", r.raw)
+		}
+		if member.do("GET", "/api/v1/tasks/"+id3, nil).obj("task")["status"] != "FAILED" {
+			t.Fatal("tugas lama harus tetap FAILED")
+		}
+
+		// --- event: tipe kontrak, berurutan, bisa disaring per tugas ---
+		ev := viewer.do("GET", "/api/v1/workspaces/"+demoWS+"/events?task_id="+id+"&limit=500", nil)
+		expect(t, ev, 200, "")
+		types := map[string]bool{}
+		var prev float64
+		for _, x := range ev.list("events") {
+			m := x.(map[string]any)
+			types[m["type"].(string)] = true
+			if m["sequence"].(float64) <= prev || m["id"] == nil {
+				t.Fatalf("event tanpa id atau tidak berurutan: %v", m)
+			}
+			prev = m["sequence"].(float64)
+		}
+		for _, want := range []string{"task.created", "task.assigned", "task.status_changed", "task.progress", "agent.message",
+			"artifact.created", "approval.requested", "approval.decided", "task.review_requested", "task.completed"} {
+			if !types[want] {
+				t.Errorf("event %s tidak tercatat untuk tugas", want)
+			}
+		}
+		after := viewer.do("GET", "/api/v1/workspaces/"+demoWS+"/events?after="+fmt.Sprint(int64(prev))+"&task_id="+id, nil)
+		if len(after.list("events")) != 0 || after.body["last_sequence"].(float64) < prev {
+			t.Fatalf("after: %s", after.raw)
+		}
+		expect(t, viewer.do("GET", "/api/v1/workspaces/"+demoWS+"/events?type=tidak.ada", nil), 400, "validation_failed")
+		expect(t, out.do("GET", "/api/v1/workspaces/"+demoWS+"/events", nil), 404, "workspace_not_found")
+		ff := viewer.do("GET", "/api/v1/workspaces/"+demoWS+"/events?type=task.failed&limit=500", nil)
+		if len(ff.list("events")) == 0 {
+			t.Fatalf("event task.failed: %s", ff.raw)
+		}
+
+		// --- reconciler: tugas QUEUED tanpa pesan (publish gagal) dan lease kedaluwarsa dikirim ulang ---
+		id4 := newQueued("phase4 tersangkut")
+		id5 := newQueued("phase4 worker mati")
+		claim(id5, "w-mati")
+		if _, err := e.pool.Exec(ctx, `
+			UPDATE tasks SET updated_at = now() - interval '10 minutes', dispatched_at = NULL,
+			       lease_expires_at = CASE WHEN lease_owner IS NULL THEN NULL ELSE now() - interval '1 minute' END
+			WHERE id = ANY($1)`, []string{id4, id5}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.svc.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if e.queue.count(id4, "reconcile") != 1 || e.queue.count(id5, "reconcile") != 1 {
+			t.Fatalf("reconciler: id4=%d id5=%d", e.queue.count(id4, "reconcile"), e.queue.count(id5, "reconcile"))
+		}
+		// Baru saja dikirim: tidak dikirim lagi pada putaran berikutnya.
+		_, _ = e.svc.Reconcile(ctx)
+		if e.queue.count(id4, "reconcile") != 1 {
+			t.Fatal("reconciler mengirim ulang terlalu cepat")
+		}
 	})
 
 	t.Run("event log berurutan", func(t *testing.T) {

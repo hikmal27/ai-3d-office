@@ -91,6 +91,29 @@
     "FAILED": [],
     "CANCELLED": []
   },
+  "event_types": [
+    "workspace.seeded",
+    "office.updated",
+    "department.updated",
+    "agent.created",
+    "agent.updated",
+    "agent.status_changed",
+    "agent.message",
+    "agent.moved",
+    "task.created",
+    "task.assigned",
+    "task.status_changed",
+    "task.progress",
+    "task.review_requested",
+    "task.completed",
+    "task.failed",
+    "task.retried",
+    "approval.requested",
+    "approval.decided",
+    "artifact.created",
+    "meeting.started",
+    "meeting.ended"
+  ],
   "office": {
     "ceo_room_roles": [
       "ceo",

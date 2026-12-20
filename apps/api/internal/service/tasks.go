@@ -108,7 +108,12 @@ func (s *Service) CreateTask(ctx context.Context, a Actor, in CreateTaskInput) (
 		if out, err = getTask(ctx, tx, id); err != nil {
 			return err
 		}
-		_, err = emit(ctx, tx, in.WorkspaceID, "task.created", map[string]any{"task": out})
+		if _, err = emit(ctx, tx, in.WorkspaceID, "task.created", map[string]any{"task": out}); err != nil {
+			return err
+		}
+		if in.AssigneeAgentID != nil {
+			_, err = emit(ctx, tx, in.WorkspaceID, "task.assigned", map[string]any{"task_id": id, "agent_id": *in.AssigneeAgentID, "by": a.UserID})
+		}
 		return err
 	})
 	return out, err
@@ -140,7 +145,11 @@ func taskDetail(ctx context.Context, q querier, id string) (TaskDetail, error) {
 	}
 	rows, err := q.Query(ctx, runSelect+` WHERE task_id = $1 ORDER BY started_at, id`, id)
 	runs, err := collect(rows, err, scanRun)
-	return TaskDetail{Task: t, Runs: runs}, err
+	if err != nil {
+		return TaskDetail{}, err
+	}
+	d := TaskDetail{Task: t, Runs: runs}
+	return d, taskExtras(ctx, q, &d)
 }
 
 // ------------------------------------------------------------- aksi manusia --
@@ -283,17 +292,10 @@ func (s *Service) TransitionTask(ctx context.Context, id string, in TransitionIn
 		if err != nil {
 			return err
 		}
-		if in.Status == contract.TaskRunning && t.AssigneeAgentID == nil && in.AssigneeAgentID != nil {
-			if err := mustBelong(ctx, tx, "agents", *in.AssigneeAgentID, ws, "assignee_agent_id"); err != nil {
+		if in.Status == contract.TaskRunning {
+			if err := assignIfMissing(ctx, tx, ws, id, &t, in.AssigneeAgentID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_agent_id = $2 WHERE id = $1`, id, *in.AssigneeAgentID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO task_assignments (workspace_id, task_id, agent_id) VALUES ($1, $2, $3)`, ws, id, *in.AssigneeAgentID); err != nil {
-				return err
-			}
-			t.AssigneeAgentID = in.AssigneeAgentID
 		}
 		if in.RunID != nil {
 			var ok bool
@@ -338,8 +340,12 @@ func transition(ctx context.Context, tx pgx.Tx, id string, t lockedTask, to stri
 	if _, err := tx.Exec(ctx, `
 		UPDATE tasks SET status = $2, updated_at = now(),
 		       completed_at = CASE WHEN $2 = 'COMPLETED' THEN now() ELSE NULL END,
-		       result = CASE WHEN $2 = 'COMPLETED' THEN NULLIF($3, '') ELSE result END
-		WHERE id = $1`, id, to, in.Result); err != nil {
+		       result = CASE WHEN $2 = 'COMPLETED' THEN NULLIF($3, '') ELSE result END,
+		       progress_percent = CASE WHEN $2 = 'COMPLETED' THEN 100 ELSE progress_percent END,
+		       -- Worker melepas tugas yang selesai atau menunggu persetujuan.
+		       lease_owner      = CASE WHEN $4 THEN NULL ELSE lease_owner END,
+		       lease_expires_at = CASE WHEN $4 THEN NULL ELSE lease_expires_at END
+		WHERE id = $1`, id, to, in.Result, contract.IsTerminalTaskStatus(to) || to == contract.TaskBlocked); err != nil {
 		return 0, err
 	}
 
@@ -372,7 +378,7 @@ func transition(ctx context.Context, tx pgx.Tx, id string, t lockedTask, to stri
 	if in.Reason != "" {
 		reason = in.Reason
 	}
-	return emit(ctx, tx, t.WorkspaceID, "task.status_changed", map[string]any{
+	seq, err := emit(ctx, tx, t.WorkspaceID, "task.status_changed", map[string]any{
 		"task_id":           id,
 		"status":            to,
 		"previous_status":   t.Status,
@@ -380,4 +386,46 @@ func transition(ctx context.Context, tx pgx.Tx, id string, t lockedTask, to stri
 		"reason":            reason,
 		"run_id":            in.RunID,
 	})
+	if err != nil {
+		return 0, err
+	}
+	// Event turunan untuk konsumen yang hanya peduli satu kejadian (kontrak Phase 4).
+	derived := map[string]string{
+		contract.TaskInReview:  "task.review_requested",
+		contract.TaskCompleted: "task.completed",
+		contract.TaskFailed:    "task.failed",
+	}[to]
+	if derived == "" {
+		return seq, nil
+	}
+	payload := map[string]any{"task_id": id, "run_id": in.RunID}
+	switch to {
+	case contract.TaskInReview:
+		payload["summary"] = in.Summary
+	case contract.TaskCompleted:
+		payload["result_chars"] = len([]rune(in.Result))
+	case contract.TaskFailed:
+		payload["error"] = in.Error
+	}
+	return emit(ctx, tx, t.WorkspaceID, derived, payload)
+}
+
+// assignIfMissing menunjuk penanggung jawab untuk tugas yang belum punya (dipakai AI Engine
+// saat mulai mengerjakan) dan mencatat task.assigned.
+func assignIfMissing(ctx context.Context, tx pgx.Tx, ws, id string, t *lockedTask, agentID *string) error {
+	if t.AssigneeAgentID != nil || agentID == nil {
+		return nil
+	}
+	if err := mustBelong(ctx, tx, "agents", *agentID, ws, "assignee_agent_id"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_agent_id = $2 WHERE id = $1`, id, *agentID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO task_assignments (workspace_id, task_id, agent_id) VALUES ($1, $2, $3)`, ws, id, *agentID); err != nil {
+		return err
+	}
+	t.AssigneeAgentID = agentID
+	_, err := emit(ctx, tx, ws, "task.assigned", map[string]any{"task_id": id, "agent_id": *agentID, "by": "ai-engine"})
+	return err
 }

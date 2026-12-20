@@ -19,6 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/hikmal27/ai-3d-office/apps/api/internal/contract"
 )
 
 // Service adalah titik masuk semua operasi.
@@ -180,6 +182,9 @@ const (
 // UPDATE pada baris workspace juga menyerialkan perubahan domain per workspace, jadi urutan
 // sequence sama dengan urutan commit.
 func emit(ctx context.Context, tx pgx.Tx, workspaceID, eventType string, payload any) (int64, error) {
+	if !contract.IsEventType(eventType) {
+		return 0, fmt.Errorf("tipe event %q tidak ada di kontrak (EVENT_TYPES)", eventType)
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return 0, err
