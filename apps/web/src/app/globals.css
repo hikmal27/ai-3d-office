@@ -1223,3 +1223,8 @@ button.vp-run:hover { border-left-color: #6f8fa3; background: #131c23; }
   color: #c9d3da;
   white-space: nowrap;
 }
+
+/* Phase 4: kemajuan tugas dan percakapan agent di panel tugas. */
+.vp-progress { height: 6px; border-radius: 3px; background: #1c2730; overflow: hidden; }
+.vp-progress > div { height: 100%; background: var(--accent, #5fb3a1); transition: width 0.4s ease; }
+.vp-msg { font-size: 12.5px; border-left: 2px solid #2a3944; padding: 2px 0 2px 8px; }

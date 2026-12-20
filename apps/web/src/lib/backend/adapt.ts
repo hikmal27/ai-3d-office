@@ -56,6 +56,10 @@ export function toOfficeTasks(tasks: ApiTask[], agents: AgentRef[]): OfficeTask[
     completedAt: t.completed_at,
     archivedAt: t.archived_at,
     result: t.result ?? undefined,
+    progressPercent: t.progress_percent ?? undefined,
+    progressMessage: t.progress_message ?? undefined,
+    attempts: t.attempts,
+    retryOf: t.retry_of_task_id ?? undefined,
   }))
 }
 
@@ -115,6 +119,7 @@ export function toOfficeRuns(runs: ApiAgentRun[], agents: AgentRef[]): OfficeRun
     error: r.error,
     startedAt: r.started_at,
     finishedAt: r.finished_at,
+    attempt: r.attempt,
   }))
 }
 

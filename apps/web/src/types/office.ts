@@ -47,6 +47,12 @@ export type OfficeTask = {
   archivedAt: string | null
   /** Hasil akhir dari AI Engine. */
   result?: string
+  /** Kemajuan terakhir dari AI Engine (Phase 4). */
+  progressPercent?: number
+  progressMessage?: string
+  attempts?: number
+  /** Tugas gagal yang diulang lewat tugas ini. */
+  retryOf?: string
 }
 
 /** Satu run eksekusi, untuk panel detail. */
@@ -59,6 +65,8 @@ export type OfficeRun = {
   error: string | null
   startedAt: string
   finishedAt: string | null
+  /** Percobaan ke berapa (Phase 4). */
+  attempt?: number
 }
 
 /**

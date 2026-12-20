@@ -13,6 +13,9 @@
 import { fetchJson, type ApiResult } from '@/lib/api'
 import type {
   ApiAgent,
+  ApiApprovalRequest,
+  ApiArtifact,
+  ApiEvent,
   ApiOffice,
   ApiTask,
   ApiTaskDetail,
@@ -91,4 +94,15 @@ export const backend = {
   /** Status non-terminal mana pun → CANCELLED. */
   cancelTask: (taskId: string, reason?: string) =>
     send<{ task: ApiTask }>('POST', `/tasks/${id(taskId)}/cancel`, reason ? { reason } : undefined),
+  /** Tugas FAILED → tugas BARU (retry_of_task_id) yang langsung dijalankan; ADR-004. */
+  retryTask: (taskId: string) => send<{ task: ApiTask }>('POST', `/tasks/${id(taskId)}/retry`, {}),
+  /** Keputusan langkah yang menunggu persetujuan (admin). */
+  decideApproval: (requestId: string, decision: 'approved' | 'rejected', note?: string) =>
+    send<{ approval_request: ApiApprovalRequest }>('POST', `/approval-requests/${id(requestId)}/decide`, { decision, note }),
+  /** Isi lengkap satu artifact (daftar di detail tugas hanya metadata). */
+  getArtifact: (artifactId: string) => get<{ artifact: ApiArtifact }>(`/artifacts/${id(artifactId)}`),
+  listEvents: (workspaceId: string, after = 0, taskId?: string) =>
+    get<{ events: ApiEvent[]; last_sequence: number }>(
+      `/workspaces/${id(workspaceId)}/events?after=${after}${taskId ? `&task_id=${encodeURIComponent(taskId)}` : ''}`,
+    ),
 }

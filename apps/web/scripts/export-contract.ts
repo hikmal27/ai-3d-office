@@ -26,6 +26,7 @@ import {
   TASK_STATUSES,
   TASK_TRANSITIONS,
   TERMINAL_TASK_STATUSES,
+  EVENT_TYPES,
   type AgentDivision,
   type AgentRole,
 } from '../src/types/contracts'
@@ -83,6 +84,7 @@ export function buildContract() {
     task_statuses: TASK_STATUSES,
     terminal_task_statuses: [...TERMINAL_TASK_STATUSES],
     task_transitions: TASK_TRANSITIONS,
+    event_types: [...EVENT_TYPES],
     office: {
       ceo_room_roles: CEO_ROOM_ROLES,
       overflow_order: OVERFLOW_ORDER,

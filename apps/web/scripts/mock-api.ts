@@ -557,7 +557,50 @@ const routes: Route[] = [
     pattern: /^\/api\/v1\/tasks\/([^/]+)$/,
     handle: (m) => {
       const task = taskOr404(decodeURIComponent(m[1]))
-      return [200, { task, runs: db.runs.filter((r) => r.task_id === task.id) }]
+      return [200, { task, runs: db.runs.filter((r) => r.task_id === task.id), approval_requests: [], artifacts: [], messages: [] }]
+    },
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/v1\/tasks\/([^/]+)\/retry$/,
+    handle: (m) => {
+      const old = taskOr404(decodeURIComponent(m[1]))
+      if (old.status !== 'FAILED') {
+        throw new HttpError(409, 'invalid_transition', `hanya tugas FAILED yang bisa diulang (sekarang ${old.status})`)
+      }
+      const task = newTask(old.workspace_id, old.title, old.assignee_agent_id, {
+        description: old.description,
+        priority: old.priority,
+        requires_approval: old.requires_approval,
+        parent_task_ids: [...old.parent_task_ids],
+        retry_of_task_id: old.id,
+      })
+      transition(task, task.requires_approval ? 'AWAITING_APPROVAL' : 'QUEUED')
+      recomputeAgents(task.workspace_id)
+      return [201, { task }]
+    },
+  },
+  {
+    // Mock tidak punya AI Engine: tidak ada persetujuan langkah maupun artifact.
+    method: 'POST',
+    pattern: /^\/api\/v1\/approval-requests\/([^/]+)\/decide$/,
+    handle: () => {
+      throw new HttpError(404, 'approval_not_found', 'mock API tidak punya persetujuan langkah')
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/v1\/artifacts\/([^/]+)$/,
+    handle: () => {
+      throw new HttpError(404, 'artifact_not_found', 'mock API tidak punya artifact')
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/v1\/workspaces\/([^/]+)\/events$/,
+    handle: (m) => {
+      workspaceOr404(decodeURIComponent(m[1]))
+      return [200, { events: [], last_sequence: 0 }]
     },
   },
   {

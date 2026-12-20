@@ -7,7 +7,14 @@ import { TASK_STATUS_LABEL } from './KanbanColumns'
 import { backend } from '@/lib/backend/client'
 import { toOfficeRuns, toOfficeTasks } from '@/lib/backend/adapt'
 import { canTransitionTask, isTerminalTaskStatus, roleAtLeast } from '@/types/contracts'
+import type { ApiApprovalRequest, ApiArtifact, ApiMessage } from '@/types/contracts'
 import type { OfficeRun, OfficeTask } from '@/types/office'
+
+const APPROVAL_LABEL: Record<ApiApprovalRequest['status'], string> = {
+  PENDING: 'menunggu',
+  APPROVED: 'disetujui',
+  REJECTED: 'ditolak',
+}
 
 const RUN_LABEL: Record<OfficeRun['status'], string> = {
   RUNNING: 'berjalan',
@@ -34,6 +41,11 @@ export default function TaskPanel() {
   const load = useOffice((s) => s.load)
 
   const [runs, setRuns] = useState<OfficeRun[]>([])
+  const [approvals, setApprovals] = useState<ApiApprovalRequest[]>([])
+  const [artifacts, setArtifacts] = useState<ApiArtifact[]>([])
+  const [messages, setMessages] = useState<ApiMessage[]>([])
+  /** Isi artifact yang sudah dibuka, per id (dimuat saat diklik). */
+  const [artifactText, setArtifactText] = useState<Record<string, string>>({})
   /** Task seperti yang dilaporkan `GET /tasks/{id}`; lebih segar dari snapshot. */
   const [detail, setDetail] = useState<OfficeTask | null>(null)
   const [loading, setLoading] = useState(false)
@@ -44,6 +56,7 @@ export default function TaskPanel() {
   const listed = tasks.find((t) => t.id === taskId)
   const task: OfficeTask | undefined = detail?.id === taskId ? detail : listed
   const agent = agents.find((a) => a.name === task?.assignee)
+  const agentsById = new Map(agents.map((a) => [a.id, a]))
 
   async function readDetail(id: string) {
     const res = await backend.getTask(id)
@@ -56,6 +69,49 @@ export default function TaskPanel() {
     const [fresh] = toOfficeTasks([res.data.task], agents)
     setDetail(fresh ?? null)
     setRuns(toOfficeRuns(res.data.runs, agents))
+    setApprovals(res.data.approval_requests ?? [])
+    setArtifacts(res.data.artifacts ?? [])
+    setMessages(res.data.messages ?? [])
+  }
+
+  const agentLabel = (agentId: string | null) => {
+    const a = agentId ? agentsById.get(agentId) : undefined
+    return a ? a.displayName : agentId ? 'agent lain' : 'sistem'
+  }
+
+  async function openArtifact(a: ApiArtifact) {
+    if (artifactText[a.id] !== undefined) return
+    const res = await backend.getArtifact(a.id)
+    setArtifactText((m) => ({ ...m, [a.id]: res.ok && res.data ? res.data.artifact.content ?? '' : `Gagal memuat: ${res.error}` }))
+  }
+
+  async function decide(req: ApiApprovalRequest, decision: 'approved' | 'rejected') {
+    if (!taskId) return
+    setBusy(true)
+    setNote(null)
+    const res = await backend.decideApproval(req.id, decision)
+    setNote(
+      res.ok
+        ? `Langkah ${req.step_key} ${decision === 'approved' ? 'disetujui' : 'ditolak'}.`
+        : `Gagal: ${res.error || 'keputusan ditolak backend'}`,
+    )
+    await Promise.all([load(), readDetail(taskId)])
+    setBusy(false)
+  }
+
+  async function retry() {
+    if (!taskId) return
+    setBusy(true)
+    setNote(null)
+    const res = await backend.retryTask(taskId)
+    if (!res.ok || !res.data) {
+      setNote(`Gagal: ${res.error || 'tidak bisa diulang'}`)
+      setBusy(false)
+      return
+    }
+    await load()
+    setBusy(false)
+    openTask(res.data.task.id)
   }
 
   useEffect(() => {
@@ -63,6 +119,10 @@ export default function TaskPanel() {
     let alive = true
     setDetail(null)
     setRuns([])
+    setApprovals([])
+    setArtifacts([])
+    setMessages([])
+    setArtifactText({})
     setNote(null)
     setLoading(true)
     readDetail(taskId).finally(() => alive && setLoading(false))
@@ -106,6 +166,10 @@ export default function TaskPanel() {
   const canApprove =
     roleAtLeast(role, 'admin') && !!task && canTransitionTask(task.status, 'QUEUED') && task.status === 'AWAITING_APPROVAL'
   const canCancel = canWrite && !!task && canTransitionTask(task.status, 'CANCELLED')
+  const canDecide = roleAtLeast(role, 'admin')
+  const canRetry = canWrite && !!task && task.status === 'FAILED'
+  const active = !!task && ['RUNNING', 'IN_REVIEW', 'BLOCKED'].includes(task.status)
+  const pendingApprovals = approvals.filter((a) => a.status === 'PENDING')
 
   return (
     <aside className="vp-panel left-0">
@@ -148,7 +212,67 @@ export default function TaskPanel() {
               <span>diubah</span>
               <b>{new Date(task.updatedAt).toLocaleString('id-ID')}</b>
             </div>
+            {task.retryOf && (
+              <button className="vp-run text-left" onClick={() => openTask(task.retryOf!)} title="Buka tugas yang gagal">
+                <span className="vp-muted">ulangan dari tugas yang gagal →</span>
+              </button>
+            )}
+            {(task.attempts ?? 0) > 1 && (
+              <div className="vp-kv">
+                <span>percobaan</span>
+                <b>{task.attempts}×</b>
+              </div>
+            )}
             <code className="vp-code-block">{task.id}</code>
+
+            {active && (task.progressPercent !== undefined || task.progressMessage) && (
+              <div className="flex flex-col gap-1" aria-label="Kemajuan">
+                <div className="vp-progress" role="progressbar" aria-valuenow={task.progressPercent ?? 0} aria-valuemin={0} aria-valuemax={100}>
+                  <div style={{ width: `${task.progressPercent ?? 0}%` }} />
+                </div>
+                <div className="vp-muted">
+                  {task.progressPercent !== undefined ? `${task.progressPercent}% · ` : ''}
+                  {task.progressMessage ?? ''}
+                </div>
+              </div>
+            )}
+
+            {!!approvals.length && (
+              <>
+                <div className="vp-sub">
+                  PERSETUJUAN LANGKAH{pendingApprovals.length ? ` (${pendingApprovals.length} menunggu)` : ''}
+                </div>
+                <div className="flex flex-col gap-2">
+                  {approvals.map((r) => (
+                    <div key={r.id} className="vp-run">
+                      <b className={r.status === 'PENDING' ? 'vp-warn' : ''}>{APPROVAL_LABEL[r.status]}</b>
+                      <span className="vp-muted">
+                        {' '}
+                        · {r.step_key} · {agentLabel(r.agent_id)}
+                      </span>
+                      <div>{r.title}</div>
+                      {r.note && <div className="vp-muted">catatan: {r.note}</div>}
+                      {r.status === 'PENDING' && canDecide && (
+                        <div className="mt-1 flex gap-2">
+                          <button className="vp-btn" disabled={busy} onClick={() => decide(r, 'approved')}>
+                            Setujui
+                          </button>
+                          <button className="vp-btn vp-btn-warn" disabled={busy} onClick={() => decide(r, 'rejected')}>
+                            Tolak
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {!!pendingApprovals.length && !canDecide && (
+                  <div className="vp-muted">Hanya admin workspace yang bisa memutuskan.</div>
+                )}
+                {!!pendingApprovals.length && (
+                  <div className="vp-muted">Setelah semua langkah diputuskan, AI Engine melanjutkan tugas ini otomatis.</div>
+                )}
+              </>
+            )}
 
             {!!task.parents.length && (
               <>
@@ -194,10 +318,51 @@ export default function TaskPanel() {
                 {busy && <div className="vp-muted">mengirim…</div>}
               </>
             )}
+            {canRetry && (
+              <>
+                <div className="vp-sub">TINDAKAN</div>
+                <div className="flex flex-wrap gap-2">
+                  <button className="vp-btn" disabled={busy} onClick={retry}>
+                    Ulangi
+                  </button>
+                </div>
+                <div className="vp-muted">Membuat tugas baru dengan isi yang sama; tugas ini tetap tercatat gagal.</div>
+              </>
+            )}
             {note && <div className="vp-note">{note}</div>}
 
             {task.result && <Collapsible label="Hasil" text={task.result} defaultOpen />}
             {task.body && <Collapsible label="Uraian" text={task.body} />}
+
+            {!!artifacts.length && (
+              <>
+                <div className="vp-sub">HASIL KERJA ({artifacts.length})</div>
+                <div className="flex flex-col gap-1">
+                  {artifacts.map((a) => (
+                    <div key={a.id} onClickCapture={() => void openArtifact(a)}>
+                      <Collapsible
+                        label={`${a.name}${a.size_bytes ? ` · ${(a.size_bytes / 1024).toFixed(1)} KB` : ''}`}
+                        text={artifactText[a.id] ?? 'memuat…'}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {!!messages.length && (
+              <Collapsible label="Percakapan agent" count={messages.length}>
+                <div className="flex flex-col gap-1">
+                  {messages.map((m) => (
+                    <div key={m.id} className="vp-msg">
+                      <b>{m.sender_kind === 'agent' ? agentLabel(m.sender_agent_id) : m.sender_kind}</b>
+                      <span className="vp-muted"> · {new Date(m.created_at).toLocaleTimeString('id-ID')}</span>
+                      <div>{m.content}</div>
+                    </div>
+                  ))}
+                </div>
+              </Collapsible>
+            )}
 
             <div className="vp-sub">RIWAYAT RUN ({runs.length})</div>
             {err && <div className="vp-err">{err}</div>}
@@ -209,6 +374,7 @@ export default function TaskPanel() {
                   <div key={r.id} className="vp-run">
                     <b>{RUN_LABEL[r.status]}</b>
                     <span className="vp-muted"> · {r.agent}</span>
+                    {(r.attempt ?? 1) > 1 && <span className="vp-muted"> · percobaan {r.attempt}</span>}
                     <span className="vp-muted"> · {new Date(r.startedAt).toLocaleString('id-ID')}</span>
                     {r.summary && <div className="vp-muted">{r.summary}</div>}
                     {r.error && <div className="vp-err">{r.error}</div>}

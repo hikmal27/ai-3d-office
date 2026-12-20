@@ -247,6 +247,13 @@ export type ApiTask = {
   archived_at: string | null
   /** Keluaran akhir dari AI Engine, diisi saat COMPLETED (Phase 3). Mock lama tidak mengirimnya. */
   result?: string | null
+  /** Kemajuan terakhir yang dilaporkan AI Engine (Phase 4). 0–100, null bila belum ada. */
+  progress_percent?: number | null
+  progress_message?: string | null
+  /** Berapa kali tugas diklaim worker (percobaan). */
+  attempts?: number
+  /** Tugas FAILED yang diulang lewat tugas ini (ADR-004: terminal tidak dihidupkan lagi). */
+  retry_of_task_id?: string | null
 }
 
 export type AgentRunStatus = 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
@@ -261,12 +268,92 @@ export type ApiAgentRun = {
   error: string | null
   started_at: string
   finished_at: string | null
+  /** Percobaan ke berapa (klaim worker) dan worker yang terakhir memegangnya (Phase 4). */
+  attempt?: number
+  worker_id?: string | null
+}
+
+export type ApprovalRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+/** Langkah dalam rencana AI Engine yang butuh persetujuan manusia (Phase 4). */
+export type ApiApprovalRequest = {
+  id: string
+  task_id: string
+  /** Id langkah di rencana supervisor (mis. "s2"). */
+  step_key: string
+  title: string
+  agent_id: string | null
+  status: ApprovalRequestStatus
+  note: string | null
+  decided_by: string | null
+  created_at: string
+  decided_at: string | null
+}
+
+/** Metadata hasil kerja (tabel `artifacts`). Isi diambil terpisah lewat GET /artifacts/:id. */
+export type ApiArtifact = {
+  id: string
+  task_id: string | null
+  agent_run_id: string | null
+  kind: string
+  name: string
+  mime_type: string | null
+  size_bytes: number | null
+  created_at: string
+  /** Hanya di GET /artifacts/:id. */
+  content?: string | null
+}
+
+/** Pesan dalam percakapan tugas: antar-agent (AI Engine) atau dari pengguna (nanti). */
+export type ApiMessage = {
+  id: string
+  sender_kind: 'user' | 'agent' | 'system'
+  sender_agent_id: string | null
+  content: string
+  created_at: string
 }
 
 export type ApiTaskDetail = {
   task: ApiTask
   runs: ApiAgentRun[]
+  /** Phase 4; mock lama tidak mengirimnya. */
+  approval_requests?: ApiApprovalRequest[]
+  artifacts?: ApiArtifact[]
+  messages?: ApiMessage[]
 }
+
+/**
+ * Tipe event `agent_events` (Phase 4). Setiap event punya `id` (uuid) dan `sequence` yang naik
+ * per workspace. Go hanya boleh mencatat tipe dari daftar ini (diuji). Tipe bertanda
+ * "dicadangkan" sudah masuk kontrak tetapi baru dipancarkan di Phase 5.
+ */
+export const EVENT_TYPES = [
+  'workspace.seeded',
+  'office.updated',
+  'department.updated',
+  'agent.created',
+  'agent.updated',
+  'agent.status_changed',
+  'agent.message',
+  'agent.moved', // dicadangkan (Phase 5)
+  'task.created',
+  'task.assigned',
+  'task.status_changed',
+  'task.progress',
+  'task.review_requested',
+  'task.completed',
+  'task.failed',
+  'task.retried',
+  'approval.requested',
+  'approval.decided',
+  'artifact.created',
+  'meeting.started', // dicadangkan (Phase 5)
+  'meeting.ended', // dicadangkan (Phase 5)
+] as const
+export type EventType = (typeof EVENT_TYPES)[number]
+
+/** Satu baris `GET /workspaces/:id/events`; bentuknya `EventEnvelope` di bawah. */
+export type ApiEvent = EventEnvelope
 
 export type ApiOffice = {
   workspace_id: string
@@ -345,13 +432,14 @@ export type AvatarPositionInput = Pick<ApiAvatar, 'slot_id' | 'x' | 'z' | 'level
  * `sequence` bertambah monoton per workspace dan dibuat oleh Go. Klien mengabaikan
  * event dengan `sequence` <= sequence terakhir yang sudah diterapkan.
  */
-export type EventEnvelope<TType extends string = string, TPayload = unknown> = {
-  event_id: string
-  event_type: TType
+export type EventEnvelope<TType extends string = EventType, TPayload = Record<string, unknown>> = {
+  /** uuid baris agent_events. */
+  id: string
+  type: TType
   workspace_id: string
   sequence: number
   /** ISO-8601 UTC. */
-  timestamp: string
+  created_at: string
   payload: TPayload
 }
 
@@ -372,6 +460,8 @@ export type TaskStatusChangedPayload = {
   assignee_agent_id: string | null
   /** Alasan singkat untuk BLOCKED / FAILED / CANCELLED. */
   reason: string | null
+  /** Run AI Engine yang melapor (Phase 3). */
+  run_id?: string | null
 }
 
 export type AgentStatusChangedEvent = EventEnvelope<'agent.status_changed', AgentStatusChangedPayload>
