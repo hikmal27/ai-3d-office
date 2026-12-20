@@ -58,10 +58,11 @@ bercabang.
 | 401 | `unauthenticated` | Tanpa sesi, sesi kedaluwarsa, atau token layanan salah. Frontend menampilkan login |
 | 401 | `invalid_credentials` | Email atau kata sandi salah (tidak dibedakan) |
 | 403 | `forbidden` | Anggota workspace, tetapi perannya kurang (lihat §4 Peran) |
-| 404 | `workspace_not_found`, `task_not_found`, `agent_not_found`, `department_not_found`, `not_found` | Resource tidak ada **atau milik workspace yang bukan milik Anda** (tidak dibedakan) |
+| 404 | `workspace_not_found`, `task_not_found`, `agent_not_found`, `department_not_found`, `approval_not_found`, `artifact_not_found`, `not_found` | Resource tidak ada **atau milik workspace yang bukan milik Anda** (tidak dibedakan) |
 | 405 | `method_not_allowed` | Route ada, metode tidak |
 | 409 | `invalid_transition` | Perpindahan status task di luar ADR-004, atau RUNNING tanpa penanggung jawab |
 | 409 | `agent_exists` | Nama agent sudah dipakai di workspace |
+| 409 | `already_decided` | Langkah yang menunggu persetujuan sudah diputuskan |
 | 413 | `payload_too_large` | Body > 1 MB |
 | 415 | `unsupported_media_type` | Permintaan pengubah data tanpa `Content-Type: application/json` |
 | 429 | `too_many_requests` | Login: lebih dari 10 percobaan per IP per 10 menit; header `Retry-After` |
@@ -303,14 +304,34 @@ dikirim tidak berubah; `null` mengosongkan (kecuali `display_name`).
 |---|---|---|---|
 | GET | `/workspaces/:id/tasks` | — | `{ tasks: Task[] }` |
 | POST | `/tasks` | `{ workspace_id, title, description?, priority?, assignee_agent_id?, requires_approval?, parent_task_ids? }` | `201 { task }` berstatus `PENDING` |
-| GET | `/tasks/:id` | — | `{ task, runs: AgentRun[] }` |
+| GET | `/tasks/:id` | — | `{ task, runs, approval_requests, artifacts, messages }` (artifact tanpa isi) |
 | POST | `/tasks/:id/execute` | — | `{ task }`: `PENDING → QUEUED`, atau `→ AWAITING_APPROVAL` bila `requires_approval` |
 | POST | `/tasks/:id/approve` | — | `{ task }`: `AWAITING_APPROVAL → QUEUED` |
 | POST | `/tasks/:id/cancel` | `{ reason? }` | `{ task }`: non-terminal `→ CANCELLED` |
+| POST | `/tasks/:id/retry` | `{}` | `201 { task }`: tugas **baru** dari tugas `FAILED` (`retry_of_task_id`), langsung `QUEUED`/`AWAITING_APPROVAL`; member |
+| POST | `/approval-requests/:id/decide` | `{ decision: "approved"\|"rejected", note? }` | `{ approval_request }`; admin. Setelah langkah terakhir diputuskan, Go mengirim pesan `resume` |
+| GET | `/artifacts/:id` | — | `{ artifact }` dengan `content` |
+| GET | `/workspaces/:id/events` | query `after`, `limit` (1–500), `task_id`, `type` | `{ events: Event[], last_sequence }`, urut `sequence` |
+
+Field `Task` Phase 4: `progress_percent` (0–100), `progress_message`, `attempts` (berapa kali
+diklaim worker), `retry_of_task_id`. `AgentRun`: `attempt`, `worker_id`.
+
+`ApprovalRequest`: `{ id, task_id, step_key, title, agent_id, status: PENDING|APPROVED|REJECTED,
+note, decided_by, created_at, decided_at }`. `Artifact`: `{ id, task_id, agent_run_id, kind,
+name, mime_type, size_bytes, created_at, content? }`. `Message`: `{ id, sender_kind,
+sender_agent_id, content, created_at }`.
+
+#### Antrean
 
 Saat tugas masuk `QUEUED`, Go menambahkan pesan ke Redis Stream `aio:tasks:queued`
-(`task_id`, `workspace_id`, `sequence`) **setelah** commit. Database tetap sumber
-kebenaran: bila Redis mati, tugas tetap `QUEUED` dan health menjadi `warn`.
+(`task_id`, `workspace_id`, `sequence`, `kind`) **setelah** commit. `kind`: `queued`,
+`resume` (persetujuan diputuskan), `reconcile`, `retry` (dari AI Engine). Database tetap sumber
+kebenaran; pesan hanya pemicu dan boleh ganda — AI Engine harus **mengklaim** tugas dulu.
+
+Reconciler Go (setiap 30 dtk) mengirim ulang tugas yang tidak bergerak ≥ 1 menit dan belum
+dikirim ≥ 5 menit: `QUEUED`, `RUNNING`/`IN_REVIEW` dengan lease kosong/kedaluwarsa, dan
+`BLOCKED` yang semua langkahnya sudah diputuskan. Ini menutup Redis yang sempat mati, pesan
+resume yang hilang, dan worker yang mati setelah meng-ACK.
 
 ### Internal (AI Engine)
 
@@ -323,6 +344,20 @@ token terkonfigurasi rutenya tidak ada (404). Tidak pernah diteruskan oleh rewri
 | GET | `/tasks/:id` | — | `{ task, runs }` |
 | POST | `/tasks/:id/transition` | `{ status, reason?, summary?, error?, result?, run_id?, assignee_agent_id? }` | `{ task }`; transisi apa pun yang sah menurut ADR-004 |
 | PUT | `/agents/:id/status` | `{ status, current_task_id?, peer_agent_id? }` | `{ agent }`; `peer_agent_id` wajib untuk `COMMUNICATING` dan dilarang untuk status lain |
+| POST | `/tasks/:id/claim` | `{ worker_id, lease_seconds (10–3600), assignee_agent_id? }` | `{ claimed, reason?, mode: start\|recover\|resume, task, run_id, attempt, decisions? }` |
+| POST | `/tasks/:id/heartbeat` | `{ worker_id, lease_seconds }` | `{ status, lease_ok, cancel }`; `cancel` = berhenti (dibatalkan/berakhir), `lease_ok=false` = diambil worker lain |
+| POST | `/tasks/:id/release` | `{ worker_id }` | `{ released }`; melepas lease sendiri untuk retry |
+| POST | `/tasks/:id/progress` | `{ percent?, message, agent_id? }` | `{ task }`; event `task.progress` |
+| POST | `/tasks/:id/approval-requests` | `{ steps: [{ key, title, agent_id? }], reason, run_id? }` | `{ approval_requests }`; `RUNNING → BLOCKED`, diulang tidak menggandakan |
+| POST | `/tasks/:id/artifacts` | `{ kind, name, mime_type?, content (≤200.000), run_id? }` | `{ artifact }`; (tugas, nama) sama = diperbarui |
+| POST | `/agents/:id/messages` | `{ task_id, to_agent_id?, content (≤4000) }` | `201 { message }`; event `agent.message` |
+
+**Klaim dan lease** (idempotensi): klaim hanya berhasil bila tugas perlu dikerjakan dan tidak
+ada lease yang masih hidup — **termasuk milik worker yang sama**. `start`: `QUEUED → RUNNING`.
+`recover`: `RUNNING`/`IN_REVIEW` dengan lease kosong/kedaluwarsa (lanjut dari checkpoint).
+`resume`: `BLOCKED` yang semua langkahnya diputuskan (`decisions` per `step_key`). Ditolak
+→ `claimed: false` dengan alasan (200, bukan error). Setiap klaim menaikkan `attempts`. Lease
+dilepas otomatis saat tugas masuk `BLOCKED` atau status terminal.
 
 Aturan `agent_runs` pada transisi: masuk `RUNNING` membuka run untuk penanggung jawab (bila
 belum ada; `BLOCKED → RUNNING` melanjutkan run yang sama), `IN_REVIEW`/`COMPLETED` menutupnya
@@ -339,37 +374,35 @@ Field tambahan transisi (Phase 3):
 
 ---
 
-## 5. Event (Phase 4–5)
+## 5. Event
 
-Belum dikirim di Phase 1; bentuknya sudah ditetapkan agar snapshot dan event memakai
-tipe yang sama (`EventEnvelope` di `apps/web/src/types/contracts.ts`).
+Setiap perubahan dicatat di `agent_events` dalam transaksi yang sama dengan perubahannya:
+`id` (uuid), `sequence` (naik tanpa celah per workspace, = `workspaces.last_sequence`),
+`type`, `payload`, `created_at`. Dibaca lewat `GET /workspaces/:id/events?after=<sequence>`;
+WebSocket Phase 5 memakai bentuk yang sama (snapshot berisi `last_sequence`, lalu event
+sesudahnya). Klien mengabaikan event dengan `sequence` ≤ yang sudah diterapkan.
 
-```json
-{
-  "event_id": "evt_001",
-  "event_type": "agent.status_changed",
-  "workspace_id": "ws_demo",
-  "sequence": 43,
-  "timestamp": "2026-12-19T10:00:00Z",
-  "payload": {
-    "agent_id": "agt_developer",
-    "status": "COMMUNICATING",
-    "previous_status": "WORKING",
-    "task_id": "tsk_payment",
-    "peer_agent_id": "agt_qa"
-  }
-}
-```
+Daftar tipe adalah kontrak (`EVENT_TYPES` di `apps/web/src/types/contracts.ts`, diekspor ke
+`contract.json`); Go menolak mencatat tipe di luar daftar.
 
-| `event_type` | Payload |
+| `type` | Payload |
 |---|---|
+| `task.created` | `{ task }` |
+| `task.assigned` | `{ task_id, agent_id, by }` |
+| `task.status_changed` | `{ task_id, status, previous_status, assignee_agent_id, reason, run_id }` |
+| `task.progress` | `{ task_id, percent, message, agent_id }` (juga saat worker lain mengambil alih) |
+| `task.review_requested` | `{ task_id, run_id, summary }` |
+| `task.completed` | `{ task_id, run_id, result_chars }` |
+| `task.failed` | `{ task_id, run_id, error }` |
+| `task.retried` | `{ task_id, new_task_id, by }` |
+| `approval.requested` | `{ task_id, approval_request_id, step_key, title, agent_id }` |
+| `approval.decided` | `{ task_id, approval_request_id, step_key, decision, by }` |
+| `artifact.created` | `{ task_id, artifact }` (tanpa isi) |
 | `agent.status_changed` | `{ agent_id, status, previous_status, task_id, peer_agent_id }` |
-| `task.status_changed` | `{ task_id, status, previous_status, assignee_agent_id, reason }` |
-
-Event lain dari roadmap Phase 4 (`task.created`, `task.progress`, `agent.message`,
-`meeting.*`, …) ditambahkan ke tabel ini saat diimplementasikan. `sequence` monoton per
-workspace dan dibuat oleh Go; klien mengabaikan event dengan `sequence` ≤ yang sudah
-diterapkan.
+| `agent.message` | `{ task_id, message_id, agent_id, to_agent_id, content (≤500) }` |
+| `agent.created`, `agent.updated` | `{ agent }` |
+| `office.updated`, `department.updated`, `workspace.seeded` | objek yang berubah |
+| `agent.moved`, `meeting.started`, `meeting.ended` | dicadangkan untuk Phase 5 (belum dipancarkan) |
 
 ---
 

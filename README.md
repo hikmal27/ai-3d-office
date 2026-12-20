@@ -2,9 +2,11 @@
 
 > **Fork dari [Hermes Virtual Office](https://github.com/JuniorXcoder/hermes-virtual-office)** (MIT).
 > Kantor 3D-nya dipertahankan; runtime Hermes diganti backend sendiri (Go + LangGraph).
-> Status: **Phase 3** — Go API (`apps/api`: PostgreSQL, login, RBAC) dan AI Engine
+> Status: **Phase 4** — Go API (`apps/api`: PostgreSQL, login, RBAC) dan AI Engine
 > (`apps/ai-engine`: LangGraph, supervisor + specialist agents, OpenAI/Ollama) yang
-> mengerjakan tugas dan menggerakkan avatar. Mock API tetap tersedia untuk frontend saja.
+> mengerjakan tugas dan menggerakkan avatar. Phase 4: antrean aman diulang (klaim + lease,
+> retry dari checkpoint, dead-letter, reconciler), kemajuan, persetujuan langkah dari UI,
+> artifact, pesan antar-agent, dan event log. Mock API tetap tersedia untuk frontend saja.
 
 ## Menjalankan
 
@@ -43,7 +45,7 @@ Mock API **bukan** backend: data di memori dan tanpa auth.
 apps/
   web/          Next.js + Three.js (fork Hermes Virtual Office) — aktif
   api/          Go + Gin + PostgreSQL + Redis — aktif (Phase 2)
-  ai-engine/    Python + LangGraph — aktif (Phase 3)
+  ai-engine/    Python + LangGraph — aktif (Phase 3–4)
 packages/
   contracts/    Kontrak lintas service — sementara di apps/web/src/types/contracts.ts
 infrastructure/ Docker, Nginx, Postgres, Redis — Phase 6
