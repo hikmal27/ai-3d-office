@@ -14,7 +14,16 @@ from aio_engine.go_client import GoClient
 from aio_engine.runner import run_task
 
 
+def fake_factory_with(settings, responder, delay=0.0, finish_reason=None):
+    from aio_engine.llm import FakeChatModel
+    from aio_engine.providers import ProviderFactory
+
+    model = FakeChatModel(responder=responder, delay=delay, finish_reason=finish_reason)
+    return ProviderFactory(settings.model_copy(update={"default_cloud_provider": "fake"}), builders={"fake": lambda m, s: model})
+
+
 async def run(fake_go, factory, settings, saver, task_id, **kw):
+    kw.setdefault("worker_id", "w1")
     go = GoClient("http://go.test", "t" * 40, transport=fake_go.transport())
     try:
         return await run_task(task_id, settings=settings, go=go, checkpointer=saver, factory=factory, **kw)
@@ -57,6 +66,16 @@ async def test_tiga_specialist_berkolaborasi(settings, fake_go, fake_factory, sc
     assert ("agent", "qa", "REVIEWING", None) in fake_go.log
     assert all(a["status"] == "IDLE" for a in fake_go.agents.values())
     assert script.calls[0] == "plan" and script.calls[-2:] == ["qa", "final"]
+
+    # Phase 4: artifact per langkah + laporan akhir, pesan antar-agent, kemajuan naik.
+    assert set(fake_go.artifacts[tid]) == {"s1 — Riset pasar", "s2 — Hitung biaya", "s3 — Rencana kampanye", "Hasil akhir"}
+    assert fake_go.artifacts[tid]["Hasil akhir"]["content"] == "HASIL AKHIR"
+    msgs = [(m["from"], m["to"]) for m in fake_go.messages[tid]]
+    assert ("supervisor", "marketing") in msgs  # delegasi
+    assert ("research", "marketing") in msgs and ("finance", "marketing") in msgs  # serah terima hasil
+    percents = [p for p, _ in fake_go.progress[tid] if p is not None]
+    assert percents[0] == 10 and percents[-1] == 95 and max(percents) == 95
+    assert fake_go.leases.get(tid) is None  # lease dilepas saat selesai
 
 
 async def test_subtask_independen_berjalan_paralel(settings, fake_go, fake_factory, script):
@@ -136,19 +155,22 @@ async def test_persetujuan_menghentikan_lalu_melanjutkan_dari_checkpoint(setting
     assert out.status == "BLOCKED"
     assert [a["id"] for a in out.approvals_needed] == ["s2"]
     assert fake_go.tasks[tid]["status"] == "BLOCKED"
+    assert [(r["step_key"], r["agent"], r["status"]) for r in fake_go.approvals[tid]] == [("s2", "finance", "PENDING")]
     assert script.calls == ["plan"]  # belum ada specialist yang bekerja
 
-    # Dipanggil lagi tanpa keputusan: tetap menunggu, tidak ada yang dikerjakan.
-    again = await run(fake_go, fake_factory(), settings, saver, tid)
-    assert again.status == "BLOCKED" and script.calls == ["plan"]
+    # Belum diputuskan: klaim ditolak Go, tidak ada yang dikerjakan.
+    again = await run(fake_go, fake_factory(), settings, saver, tid, worker_id="w2")
+    assert again.status == "SKIPPED" and again.error == "menunggu persetujuan" and script.calls == ["plan"]
 
-    out = await run(fake_go, fake_factory(), settings, saver, tid, decision={"s2": False})
+    fake_go.decide(tid, "s2", False)  # admin menolak di panel tugas
+    out = await run(fake_go, fake_factory(), settings, saver, tid, worker_id="w2")
     assert out.status == "COMPLETED", out.error
     assert "s2" not in script.calls  # ditolak → dilewati
     assert script.calls.count("plan") == 1  # rencana tidak disusun ulang
     results = (await state_of(saver, tid))["results"]
     assert results["s2"]["skipped"] is True
     assert fake_go.task_log() == ["RUNNING", "BLOCKED", "RUNNING", "IN_REVIEW", "COMPLETED"]
+    assert len(fake_go.runs[tid]) == 1  # BLOCKED → RUNNING melanjutkan run yang sama
 
 
 async def test_token_budget_habis_tugas_gagal(settings, fake_go, fake_factory):
@@ -169,7 +191,9 @@ async def test_batas_waktu_workflow(settings, fake_go, fake_factory):
     assert fake_go.tasks[tid]["status"] == "FAILED"
 
 
-async def test_dibatalkan_saat_berjalan(settings, fake_go, script):
+async def test_dibatalkan_saat_berjalan_lewat_heartbeat(settings, fake_go, script):
+    """Pengguna membatalkan; heartbeat membawa sinyalnya, workflow berhenti sebelum panggilan
+    model berikutnya (cooperative stop)."""
     tid = fake_go.add_task()
 
     def cancel_on_s1(messages):
@@ -178,14 +202,13 @@ async def test_dibatalkan_saat_berjalan(settings, fake_go, script):
             fake_go.tasks[tid]["status"] = "CANCELLED"
         return text
 
-    from aio_engine.llm import FakeChatModel
-    from aio_engine.providers import ProviderFactory
-
-    model = FakeChatModel(responder=cancel_on_s1)
-    f = ProviderFactory(settings.model_copy(update={"default_cloud_provider": "fake"}), builders={"fake": lambda m, s: model})
-    out = await run(fake_go, f, settings, InMemorySaver(), tid)
+    s = settings.model_copy(update={"heartbeat_seconds": 0.05})
+    out = await run(fake_go, fake_factory_with(s, cancel_on_s1, delay=0.15), s, InMemorySaver(), tid)
     assert out.status == "CANCELLED"
+    # Berhenti di titik aman berikutnya: paling lambat satu panggilan model setelah dibatalkan
+    # (selang heartbeat), tidak pernah sampai QA atau hasil akhir.
     assert "qa" not in script.calls and "final" not in script.calls
+    assert fake_go.tasks[tid]["result"] is None
     assert all(a["status"] == "IDLE" for a in fake_go.agents.values())
 
 
@@ -213,8 +236,15 @@ async def test_lanjut_dari_checkpoint_setelah_proses_mati(settings, fake_go, scr
         await first
     assert fake_go.tasks[tid]["status"] == "RUNNING"
 
-    out = await run(fake_go, f, settings, saver, tid)
-    assert out.status == "COMPLETED"
+    # Worker lain tidak boleh mengambil selama lease masih hidup…
+    blocked = await run(fake_go, f, settings, saver, tid, worker_id="w2")
+    assert blocked.status == "SKIPPED" and blocked.error == "sedang dikerjakan worker lain"
+    # …tetapi boleh setelah lease kedaluwarsa (worker pertama dianggap mati).
+    fake_go.expire_lease(tid)
+
+    out = await run(fake_go, f, settings, saver, tid, worker_id="w2")
+    assert out.status == "COMPLETED" and out.attempt == 2
+    assert ("claim", "w2", "recover", 2) in fake_go.log
     # s1, s2, dan rencana tidak diulang: dilanjutkan dari checkpoint setelah gelombang pertama.
     assert script.calls.count("plan") == 1 and script.calls.count("s1") == 1 and script.calls.count("s2") == 1
     assert script.calls.count("s3") == 2
@@ -267,9 +297,106 @@ async def test_checkpoint_postgres_bertahan_antar_proses(settings, fake_go, fake
         assert out.status == "BLOCKED"
         # "Proses baru": koneksi dan objek checkpointer baru, state dibaca dari PostgreSQL.
         async with open_checkpointer(url, schema) as saver:
-            out = await run(fake_go, fake_factory(), settings, saver, tid, decision={"*": True})
+            fake_go.decide(tid, "s1", True)
+            out = await run(fake_go, fake_factory(), settings, saver, tid, worker_id="w2")
         assert out.status == "COMPLETED", out.error
         assert script.calls.count("plan") == 1
     finally:
         async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
             await conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+# ------------------------------------------------------- Phase 4: idempotensi --
+
+
+async def test_klaim_ganda_hanya_satu_yang_mengerjakan(settings, fake_go, fake_factory, script):
+    """Dua worker menerima pesan untuk tugas yang sama (antrean at-least-once)."""
+    saver = InMemorySaver()
+    tid = fake_go.add_task()
+    a, b = await asyncio.gather(
+        run(fake_go, fake_factory(delay=0.05), settings, saver, tid, worker_id="w1"),
+        run(fake_go, fake_factory(delay=0.05), settings, saver, tid, worker_id="w2"),
+    )
+    assert sorted([a.status, b.status]) == ["COMPLETED", "SKIPPED"]
+    assert script.calls.count("plan") == 1 and script.calls.count("final") == 1
+    assert len(fake_go.runs[tid]) == 1
+
+
+class RateLimitError(Exception):
+    """Bernama sama dengan galat openai: dianggap sementara."""
+
+
+async def test_galat_sementara_diulang_dari_checkpoint(settings, fake_go, script):
+    failed = {"n": 0}
+
+    def flaky_s3(messages):
+        text = script(messages)
+        if script.calls[-1] == "s3" and failed["n"] == 0:
+            failed["n"] += 1
+            raise RateLimitError("429 terlalu banyak permintaan")
+        return text
+
+    saver = InMemorySaver()
+    f = fake_factory_with(settings, flaky_s3)
+    tid = fake_go.add_task()
+    out = await run(fake_go, f, settings, saver, tid)
+    assert out.status == "RETRY" and "RateLimitError" in out.error and out.attempt == 1
+    assert fake_go.tasks[tid]["status"] == "RUNNING"  # belum FAILED
+    assert tid not in fake_go.leases  # lease dilepas supaya bisa diklaim lagi
+    assert ("release", "w1") in fake_go.log
+
+    out = await run(fake_go, f, settings, saver, tid)
+    assert out.status == "COMPLETED" and out.attempt == 2
+    assert script.calls.count("plan") == 1 and script.calls.count("s1") == 1  # tidak diulang
+    assert script.calls.count("s3") == 2
+
+
+async def test_percobaan_habis_menjadi_failed(settings, fake_go, script):
+    def always_down(messages):
+        text = script(messages)
+        if script.calls[-1] != "plan":
+            raise RateLimitError("429")
+        return text
+
+    s = settings.model_copy(update={"max_attempts": 2})
+    saver = InMemorySaver()
+    f = fake_factory_with(s, always_down)
+    tid = fake_go.add_task()
+    assert (await run(fake_go, f, s, saver, tid)).status == "RETRY"
+    out = await run(fake_go, f, s, saver, tid)
+    assert out.status == "FAILED" and out.error.startswith("gagal setelah 2 percobaan")
+    assert fake_go.tasks[tid]["status"] == "FAILED"
+
+
+async def test_galat_permanen_tidak_diulang(settings, fake_go, fake_factory):
+    s = settings.model_copy(update={"task_token_budget": 60})
+    tid = fake_go.add_task()
+    out = await run(fake_go, fake_factory(), s, InMemorySaver(), tid)
+    assert out.status == "FAILED" and out.attempt == 1 and "token budget" in out.error
+    assert not out.error.startswith("gagal setelah")
+
+
+def _empty_final(script):
+    def responder(messages):
+        text = script(messages)
+        return "" if script.calls[-1] == "final" else text
+
+    return responder
+
+
+async def test_jawaban_kosong_karena_batas_token_gagal_jelas(settings, fake_go, script):
+    """Model reasoning bisa menghabiskan seluruh jatah keluaran untuk berpikir: teks kosong
+    tidak boleh menjadi COMPLETED tanpa hasil, dan tidak diulang (setelannya yang salah)."""
+    f = fake_factory_with(settings, _empty_final(script), finish_reason="length")
+    tid = fake_go.add_task()
+    out = await run(fake_go, f, settings, InMemorySaver(), tid)
+    assert out.status == "FAILED" and out.attempt == 1
+    assert "LLM_MAX_OUTPUT_TOKENS" in out.error and not out.error.startswith("gagal setelah")
+    assert fake_go.tasks[tid]["status"] == "FAILED" and not fake_go.tasks[tid].get("result")
+
+
+async def test_jawaban_kosong_tanpa_sebab_diulang(settings, fake_go, script):
+    f = fake_factory_with(settings, _empty_final(script))
+    tid = fake_go.add_task()
+    out = await run(fake_go, f, settings, InMemorySaver(), tid)
+    assert out.status == "RETRY" and "membalas kosong" in out.error

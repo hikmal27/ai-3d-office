@@ -93,6 +93,7 @@ class Deps:
         return self._sem
 
     async def ask(self, role: str, spec: Specialist, prompt: str) -> tuple[str, int, str]:
+        await self.reporter.ensure_active()  # cooperative stop sebelum setiap panggilan model
         model, resolved = self.model(role)
         r = await call_llm(
             model,
@@ -148,6 +149,9 @@ def build_graph(deps: Deps) -> StateGraph:
         first = deps.actor(subtasks[0]["agent"])
         if first != actor:
             await rep.agent_status(actor, "COMMUNICATING", peer_role=first)
+        for st in subtasks:
+            await rep.message("supervisor", st["agent"], f"Tolong kerjakan {st['id']}: {st['title']}")
+        await rep.progress(10, f"rencana: {len(subtasks)} langkah", role_key="supervisor")
         await rep.agent_status(actor, "IDLE")
         return {
             "plan": subtasks,
@@ -168,7 +172,10 @@ def build_graph(deps: Deps) -> StateGraph:
         pending = pending_approvals(state)
         if pending:
             names = ", ".join(f"{p['id']} ({p['title']})" for p in pending)
-            await rep.task_status("BLOCKED", reason=f"menunggu persetujuan: {names}"[:5000])
+            await rep.request_approval(
+                [{"key": p["id"], "title": p["title"], "role": p["agent"]} for p in pending],
+                f"menunggu persetujuan: {names}"[:5000],
+            )
         return {}
 
     async def await_approval(state: WorkflowState) -> dict:
@@ -198,7 +205,11 @@ def build_graph(deps: Deps) -> StateGraph:
         done = state.get("results") or {}
         ready = [st for st in state["plan"] if st["id"] not in done and all(d in done for d in st["depends_on"])]
         if ready:
-            return [Send("work", {"subtask": st, "results": done, "task": state["task"], "review": state.get("review") or {}}) for st in ready]
+            ids = [x["id"] for x in state["plan"]]
+            return [
+                Send("work", {"subtask": st, "results": done, "task": state["task"], "review": state.get("review") or {}, "plan_ids": ids})
+                for st in ready
+            ]
         return "qa"
 
     # ----------------------------------------------------------------- work --
@@ -209,9 +220,12 @@ def build_graph(deps: Deps) -> StateGraph:
         async with deps.sem:
             await rep.ensure_active()
             if st["depends_on"]:
-                peer = deps.actor(done[st["depends_on"][0]]["agent"])
+                dep = st["depends_on"][0]
+                peer = deps.actor(done[dep]["agent"])
                 if peer != actor:
                     await rep.agent_status(actor, "COMMUNICATING", peer_role=peer)
+                for d in st["depends_on"]:
+                    await rep.message(done[d]["agent"], spec.key, f"Hasil {d} saya serahkan untuk {st['id']}: {st['title']}")
             await rep.agent_status(actor, "WORKING")
             context = "\n\n".join(f"### Hasil {d} ({done[d]['agent']})\n{done[d]['output']}" for d in st["depends_on"])
             note = (payload.get("review") or {}).get("notes", {}).get(st["id"])
@@ -223,6 +237,10 @@ def build_graph(deps: Deps) -> StateGraph:
             )
             text, tokens, label = await deps.ask(spec.key, spec, prompt)
             await rep.agent_status(actor, "COMPLETED")
+            await rep.artifact("subtask", f"{st['id']} — {st['title']}"[:200], text)
+            total = len(payload.get("plan_ids") or []) or 1
+            finished = len([k for k in done if k in (payload.get("plan_ids") or [])]) + 1
+            await rep.progress(min(85, 10 + int(75 * finished / total)), f"{st['id']} selesai ({spec.title})", role_key=spec.key)
         return {
             "results": {st["id"]: {"agent": spec.key, "output": text, "model": label}},
             "tokens_used": tokens,
@@ -234,6 +252,7 @@ def build_graph(deps: Deps) -> StateGraph:
         await rep.ensure_active()
         task, plan_, results = state["task"], state["plan"], state["results"]
         await rep.task_status("IN_REVIEW", summary=f"{len(plan_)} subtask selesai, diperiksa QA")
+        await rep.progress(88, "QA memeriksa hasil", role_key="qa")
         actor = deps.actor("qa")
         await rep.agent_status(actor, "REVIEWING")
         prompt = render_review_prompt(task["title"], task.get("description") or "", results, plan_)
@@ -258,6 +277,7 @@ def build_graph(deps: Deps) -> StateGraph:
         task, plan_, results = state["task"], state["plan"], state["results"]
         actor = deps.actor("supervisor")
         await rep.agent_status(actor, "WORKING")
+        await rep.progress(95, "menyusun hasil akhir", role_key="supervisor")
         parts = "\n\n".join(f"### {st['id']} — {st['title']} ({st['agent']})\n{results[st['id']]['output']}" for st in plan_)
         review = state.get("review") or {}
         prompt = (
@@ -268,6 +288,7 @@ def build_graph(deps: Deps) -> StateGraph:
         )
         text, tokens, label = await deps.ask("supervisor", SUPERVISOR, prompt)
         final = text if len(text) <= RESULT_LIMIT else text[: RESULT_LIMIT - 40] + "\n\n[dipotong: melebihi batas hasil]"
+        await rep.artifact("report", "Hasil akhir", text)
         await rep.task_status(
             "COMPLETED",
             summary=f"selesai: {len(plan_)} subtask, {state.get('revision', 0)} revisi, ±{deps.budget.used} token",

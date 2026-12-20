@@ -7,6 +7,7 @@ provider apa pun.
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -20,8 +21,27 @@ class BudgetExceeded(RuntimeError):
     """Token budget tugas habis: workflow dihentikan, tugas menjadi FAILED."""
 
 
+log = logging.getLogger(__name__)
+
+
 class LLMTimeout(RuntimeError):
     """Model tidak membalas dalam batas waktu."""
+
+
+class EmptyModelOutput(RuntimeError):
+    """Model membalas tanpa teks.
+
+    `truncated`: jatah token keluaran habis (pada model reasoning bisa habis seluruhnya untuk
+    berpikir). Itu soal setelan, bukan galat sementara: mengulang hanya membuang token.
+    """
+
+    def __init__(self, finish_reason: str | None, limit_hint: str = ""):
+        self.finish_reason = finish_reason
+        self.truncated = finish_reason == "length"
+        msg = f"model membalas kosong (finish_reason={finish_reason or '-'})"
+        if self.truncated:
+            msg += f"; batas token keluaran habis sebelum ada jawaban{limit_hint}"
+        super().__init__(msg)
 
 
 @dataclass
@@ -82,6 +102,11 @@ async def call_llm(
         # Provider tanpa laporan pemakaian: perkiraan kasar, lebih baik daripada tidak dihitung.
         tokens = estimate_tokens("".join(_text(m) for m in messages)) + estimate_tokens(text)
     await budget.charge(tokens)
+    finish = (getattr(msg, "response_metadata", None) or {}).get("finish_reason")
+    if not text.strip():
+        raise EmptyModelOutput(finish, ", naikkan LLM_MAX_OUTPUT_TOKENS")
+    if finish == "length":
+        log.warning("jawaban model terpotong batas token keluaran (%d karakter); pertimbangkan menaikkan LLM_MAX_OUTPUT_TOKENS", len(text))
     return LLMResult(text=text, tokens=tokens)
 
 
@@ -100,6 +125,8 @@ class FakeChatModel(BaseChatModel):
     responder: Any
     delay: float = 0.0
     name: str = "fake"
+    # Seperti response_metadata provider; "length" = jatah token keluaran habis.
+    finish_reason: str | None = None
 
     @property
     def _llm_type(self) -> str:
@@ -124,6 +151,7 @@ class FakeChatModel(BaseChatModel):
         completion_tokens = estimate_tokens(out)
         msg = AIMessage(
             content=out,
+            response_metadata={"finish_reason": self.finish_reason} if self.finish_reason else {},
             usage_metadata={
                 "input_tokens": prompt_tokens,
                 "output_tokens": completion_tokens,

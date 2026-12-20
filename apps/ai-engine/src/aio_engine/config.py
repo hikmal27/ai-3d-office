@@ -46,10 +46,24 @@ class Settings(BaseSettings):
     queue_stream: str = "aio:tasks:queued"
     queue_group: str = "aio-engine"
     worker_concurrency: int = Field(2, ge=1, le=16)
+    dead_letter_stream: str = "aio:tasks:dead"
+    # Kosong = <hostname>-<pid>. Identitas pemegang lease di Go.
+    worker_id: str = ""
+    # Lease tugas di Go dan heartbeat yang memperpanjangnya (juga membawa sinyal batal).
+    lease_seconds: int = Field(60, ge=10, le=3600)
+    heartbeat_seconds: float = Field(15, gt=0)
+    # Percobaan per tugas (klaim di Go) sebelum galat sementara dianggap gagal permanen.
+    max_attempts: int = Field(3, ge=1, le=10)
+    retry_backoff_seconds: float = Field(20, ge=0)
+    # Pesan yang terkirim ke worker tetapi belum diklaim (worker mati / Go tak terjangkau)
+    # diambil alih setelah diam selama ini, sampai MAX_DELIVERIES kali lalu dead-letter.
+    reclaim_idle_seconds: float = Field(60, gt=0)
+    max_deliveries: int = Field(5, ge=1, le=50)
 
     # --- batas ---
     llm_timeout_seconds: float = Field(60, gt=0)
-    llm_max_output_tokens: int = Field(2000, gt=0)
+    # Plafon per panggilan, termasuk token reasoning (gpt-5/6: bisa habis untuk berpikir saja).
+    llm_max_output_tokens: int = Field(8000, gt=0)
     task_token_budget: int = Field(60_000, gt=0)
     workflow_timeout_seconds: float = Field(900, gt=0)
     max_subtasks: int = Field(6, ge=1, le=20)

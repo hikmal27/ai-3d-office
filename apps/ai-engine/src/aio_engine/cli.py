@@ -21,19 +21,6 @@ from .runner import run_task
 from .worker import run_worker
 
 
-def _decision(args: argparse.Namespace) -> dict[str, bool] | None:
-    d: dict[str, bool] = {}
-    if args.approve_all:
-        d["*"] = True
-    if args.reject_all:
-        d["*"] = False
-    for sid in args.approve or []:
-        d[sid] = True
-    for sid in args.reject or []:
-        d[sid] = False
-    return d or None
-
-
 async def cmd_check(_: argparse.Namespace) -> int:
     s = load_settings()
     ok = True
@@ -84,13 +71,13 @@ async def cmd_run(args: argparse.Namespace) -> int:
     go = GoClient(s.go_api_url, s.internal_service_token.get_secret_value())
     try:
         async with open_checkpointer(s.database_url.get_secret_value(), s.checkpoint_schema) as cp:
-            out = await run_task(args.task_id, settings=s, go=go, checkpointer=cp, decision=_decision(args))
+            out = await run_task(args.task_id, settings=s, go=go, checkpointer=cp)
     finally:
         await go.aclose()
     if args.json:
         print(json.dumps(out.__dict__, ensure_ascii=False, indent=2))
     else:
-        print(f"tugas  : {out.task_id}\nstatus : {out.status}\nrun_id : {out.run_id}\ntoken  : ±{out.tokens}")
+        print(f"tugas  : {out.task_id}\nstatus : {out.status}\nrun_id : {out.run_id}\npercobaan: {out.attempt}\ntoken  : ±{out.tokens}")
         for st in out.plan:
             deps = f" ← {', '.join(st['depends_on'])}" if st["depends_on"] else ""
             print(f"  {st['id']:<4} {st['agent']:<10} {st['title']}{deps}")
@@ -100,12 +87,12 @@ async def cmd_run(args: argparse.Namespace) -> int:
             print("menunggu persetujuan:")
             for a in out.approvals_needed:
                 print(f"  {a['id']} ({a['agent']}): {a['title']}")
-            print(f"lanjutkan: aio-engine run {out.task_id} --approve <id> | --reject <id> | --approve-all")
+            print("putuskan di panel tugas (admin); worker melanjutkannya otomatis")
         if out.error:
             print(f"galat  : {out.error}")
         if out.result:
             print("\n" + out.result)
-    return 0 if out.status in ("COMPLETED", "BLOCKED") else 1
+    return 0 if out.status in ("COMPLETED", "BLOCKED", "SKIPPED") else 1
 
 
 async def cmd_worker(args: argparse.Namespace) -> int:
@@ -128,12 +115,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="periksa konfigurasi, provider, Go API, dan checkpoint")
-    r = sub.add_parser("run", help="kerjakan satu tugas (QUEUED), atau lanjutkan yang menunggu persetujuan")
+    r = sub.add_parser("run", help="kerjakan satu tugas sekarang (klaim di Go seperti worker)")
     r.add_argument("task_id")
-    r.add_argument("--approve", action="append", metavar="SUBTASK_ID")
-    r.add_argument("--reject", action="append", metavar="SUBTASK_ID")
-    r.add_argument("--approve-all", action="store_true")
-    r.add_argument("--reject-all", action="store_true")
     r.add_argument("--json", action="store_true")
     w = sub.add_parser("worker", help="kerjakan tugas yang masuk antrean Redis dari Go")
     w.add_argument("--from-start", action="store_true", help="saat group pertama dibuat, proses juga pesan lama di stream")
